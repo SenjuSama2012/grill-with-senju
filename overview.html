@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grill with Senju</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f7f4ee, #16130f);
+    --panel: light-dark(#ffffff, #1e1a15);
+    --ink: light-dark(#1f1c18, #ece7dd);
+    --ink-2: light-dark(#625b51, #b3aa9c);
+    --ink-3: light-dark(#9a9285, #7d7568);
+    --rule: light-dark(#e6e0d4, #322c24);
+    --hover: light-dark(#efebe3, #2a241d);
+    --accent: light-dark(#9a3a26, #d9d1c3);
+    --accent-soft: light-dark(#fbefeb, #2c2720);
+    --accent-line: light-dark(#e7c9c0, #4a4238);
+    --ok: light-dark(#3d6b4a, #7fb08d);
+    --ok-soft: light-dark(#e3eee5, #1f2b22);
+    --ok-deep: light-dark(#2f5a3b, #6ea07c);
+    --stage: light-dark(#b8791f, #d9a441);
+    --stage-soft: light-dark(#f8ecd2, #2e2616);
+    --stage-line: light-dark(#ecd6ae, #4a3a1c);
+    --careful: light-dark(#9a3a26, #e0785c);
+    --careful-soft: light-dark(#fbefeb, #38211b);
+    --taste: light-dark(#5d4a86, #b4a2e0);
+    --taste-soft: light-dark(#f1edf7, #251f33);
+    --chip-g-bg: light-dark(#e3eee5, #1f2b22);
+    --chip-g-ink: light-dark(#2f5a3b, #8fc29d);
+    --chip-g-line: light-dark(#c7dccb, #2f4a36);
+    --chip-x-bg: light-dark(#f8ecd2, #2e2616);
+    --chip-x-ink: light-dark(#7f5413, #e0b45a);
+    --chip-x-line: light-dark(#ead3a2, #4a3a1c);
+    --chip-p-bg: light-dark(#fbe4dd, #38211b);
+    --chip-p-ink: light-dark(#9a3a26, #ec8b72);
+    --chip-p-line: light-dark(#f0c7bb, #5a2e24);
+    --on-fill: light-dark(#ffffff, #16130f);
+    --serif: "Iowan Old Style", Charter, Georgia, "Times New Roman", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.5;
+    color: var(--ink);
+    background: var(--bg);
+  }
+  button, .seg {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 5px 10px;
+    cursor: pointer;
+  }
+  button:hover, .seg:hover { border-color: var(--ink-3); }
+  button[aria-pressed="true"], .seg[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-fill);
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    background: var(--hover);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  header.top {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 14px 24px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--rule);
+  }
+  header.top h1 {
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 22px;
+    margin: 0;
+  }
+  header.top .intent {
+    flex: 1 1 280px;
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  #terms {
+    display: none;
+    position: absolute;
+    right: 24px;
+    top: calc(100% + 1px);
+    width: min(420px, calc(100vw - 32px));
+    max-height: 60vh;
+    overflow: auto;
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 8px 16px 12px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+    z-index: 6;
+  }
+  #terms.show { display: block; }
+  .term { padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 14px; }
+  .term:last-child { border-bottom: 0; }
+  .term b { font-family: var(--serif); font-weight: 500; font-size: 15px; }
+  .term .avoid { display: block; color: var(--ink-3); font-size: 12px; margin-top: 2px; }
+
+  main.page { max-width: 1080px; margin: 0 auto; padding: 28px 20px 64px; }
+  .spine {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 22px;
+    padding: 0;
+    list-style: none;
+  }
+  .spine a {
+    color: var(--ink-2);
+    text-decoration: none;
+    border: 1px solid var(--rule);
+    background: var(--panel);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 13px;
+  }
+  .spine a:hover { border-color: var(--accent); color: var(--accent); }
+
+  section.layer {
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    padding: 22px 22px 18px;
+    margin: 0 0 16px;
+  }
+  .kicker {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 0 0 6px;
+  }
+  .num {
+    font-family: var(--serif);
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  h2 {
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 28px;
+    line-height: 1.15;
+    margin: 0;
+  }
+  .lede { color: var(--ink-2); margin: 8px 0 16px; max-width: 68ch; }
+  .grid { display: grid; gap: 12px; }
+  .grid.two { grid-template-columns: 1fr 1fr; }
+  .grid.three { grid-template-columns: repeat(3, 1fr); }
+  .grid.four { grid-template-columns: repeat(4, 1fr); }
+  .card, .reader, .move, .stack-bit {
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 12px 14px;
+    background: var(--bg);
+  }
+  .card h3, .reader h3, .move h3, .stack-bit h3 {
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 18px;
+    margin: 0 0 6px;
+  }
+  .card p, .reader p, .move p, .stack-bit p { margin: 0; color: var(--ink-2); font-size: 14px; }
+  .tag {
+    display: inline-block;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 4px;
+  }
+  ol.steps, ul.plain { margin: 8px 0 0; padding-left: 18px; color: var(--ink-2); }
+  ol.steps li, ul.plain li { margin: 4px 0; }
+  .note {
+    margin-top: 14px;
+    padding: 10px 12px;
+    border: 1px dashed var(--stage-line);
+    background: var(--stage-soft);
+    border-radius: 8px;
+    color: var(--ink);
+    font-size: 14px;
+  }
+  .note b { font-weight: 600; }
+
+  .desk {
+    display: grid;
+    grid-template-columns: 200px 1fr 220px;
+    min-height: 420px;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--panel);
+  }
+  .desk nav, .desk aside { background: var(--bg); }
+  .desk nav { border-right: 1px solid var(--rule); padding: 8px 0 16px; }
+  .desk aside { border-left: 1px solid var(--rule); padding: 14px 14px 18px; }
+  .round-label {
+    padding: 12px 14px 4px;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .item {
+    padding: 8px 14px;
+    cursor: pointer;
+    border-left: 3px solid transparent;
+  }
+  .item:hover { background: var(--hover); }
+  .item.selected { background: var(--panel); border-left-color: var(--accent); }
+  .item .id { font-size: 12px; color: var(--ink-3); }
+  .item .t { display: block; font-size: 14px; }
+  .crumb { font-size: 12px; color: var(--ink-3); display: flex; gap: 10px; flex-wrap: wrap; }
+  .imp {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+    margin: 10px 0 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--careful-line, var(--accent-line));
+    background: var(--careful-soft);
+    color: var(--careful);
+    font-size: 12px;
+  }
+  .sheet { padding: 22px 22px 26px; }
+  .sheet h3 {
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 26px;
+    line-height: 1.15;
+    margin: 4px 0 8px;
+  }
+  .body { color: var(--ink-2); max-width: 62ch; margin: 0 0 12px; }
+  .opt {
+    display: grid;
+    grid-template-columns: 28px 1fr;
+    gap: 10px;
+    align-items: start;
+    padding: 10px 12px;
+    margin: 8px 0;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--panel);
+    cursor: pointer;
+  }
+  .opt:hover { border-color: var(--ink-3); }
+  .opt .k { font-family: var(--serif); font-size: 18px; color: var(--ink-3); }
+  .opt.rec { border-color: var(--accent); }
+  .opt.rec .k, .opt.rec .tag { color: var(--accent); }
+  .opt.chosen { background: var(--ok-soft); border-color: var(--ok); }
+  .opt.chosen .k, .opt.chosen .tag { color: var(--ok); }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .chip {
+    font-size: 11.5px;
+    line-height: 1;
+    padding: 4px 8px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+  }
+  .chip.g { background: var(--chip-g-bg); color: var(--chip-g-ink); border-color: var(--chip-g-line); }
+  .chip.x { background: var(--chip-x-bg); color: var(--chip-x-ink); border-color: var(--chip-x-line); }
+  .chip.p { background: var(--chip-p-bg); color: var(--chip-p-ink); border-color: var(--chip-p-line); }
+  .why { margin: 8px 0 0; font-size: 14px; color: var(--ink-2); }
+  .why b { color: var(--accent); }
+  .aside-k {
+    margin: 0;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .msg { padding: 10px 0; border-top: 1px solid var(--rule); font-size: 14px; }
+  .msg .who { font-size: 12px; color: var(--ink-3); }
+
+  .flow {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .flow div {
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 8px 10px;
+    background: var(--bg);
+    font-size: 13px;
+  }
+  .flow b { display: block; font-family: var(--serif); font-weight: 500; font-size: 15px; }
+  .stack-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill {
+    border: 1px solid var(--rule);
+    background: var(--bg);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-family: var(--serif);
+    font-size: 16px;
+  }
+
+  @media (max-width: 860px) {
+    .grid.two, .grid.three, .grid.four, .flow, .desk { grid-template-columns: 1fr; }
+    .desk nav, .desk aside { border: 0; border-top: 1px solid var(--rule); }
+    h2 { font-size: 24px; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Grill with Senju</h1>
+  <p class="intent">One page for the 3-touchpoint workflow: design on the Card UI, pass semi-autonomous Goldfish review, then build, review, and ship to Forgejo hands-off.</p>
+  <div class="tools">
+    <button type="button" id="terms-toggle" aria-expanded="false">Terms · 6</button>
+    <div class="seg-set" role="group" aria-label="Theme">
+      <button type="button" class="seg" data-theme="system" aria-pressed="true">System</button>
+      <button type="button" class="seg" data-theme="light">Light</button>
+      <button type="button" class="seg" data-theme="dark">Dark</button>
+    </div>
+  </div>
+  <div id="terms" role="region" aria-label="Terms">
+    <div class="term"><b>Wayfinder</b> — a map of decision tickets for work one session cannot hold.<span class="avoid">Avoid: roadmap, backlog, sprint plan</span></div>
+    <div class="term"><b>Frontier</b> — every question whose prerequisites are already settled.<span class="avoid">Avoid: next steps, the list</span></div>
+    <div class="term"><b>Glossary</b> — the project's own words, written the moment a term settles.<span class="avoid">Avoid: context file, spec, notes</span></div>
+    <div class="term"><b>ADR</b> — a decision that is hard to reverse, surprising later, and a real trade-off.<span class="avoid">Avoid: every choice, the design doc</span></div>
+    <div class="term"><b>Goldfish</b> — three fresh readers of a spec who cannot see the chat.<span class="avoid">Avoid: code review, a second grill</span></div>
+    <div class="term"><b>Fence</b> — what this feature is, and what it is not.<span class="avoid">Avoid: scope creep, the whole app</span></div>
+  </div>
+</header>
+
+<main class="page">
+  <ol class="spine">
+    <li><a href="#pocock">1 · Design (You)</a></li>
+    <li><a href="#ku">2 · Card UI</a></li>
+    <li><a href="#goldfish">3 · Goldfish Gate</a></li>
+    <li><a href="#transport">4 · Transport</a></li>
+    <li><a href="#stack">5 · Auto-Build & PR</a></li>
+  </ol>
+
+  <section class="layer" id="pocock">
+    <div class="kicker"><span class="num">Layer 1 · outer</span></div>
+    <h2>Matt Pocock</h2>
+    <p class="lede">Decide what is being built, and settle the words, before any product code. The interview is rounds. Each round is the frontier. A question is worded so yes accepts the recommendation.</p>
+    <div class="grid two">
+      <article class="card">
+        <span class="tag">Too big for one session</span>
+        <h3>Wayfinder</h3>
+        <p>Name the destination first. Chart the fog as a shared map of decision tickets on the issue tracker. Resolve one ticket per session. A grilling ticket loads the interview and the domain model. The map is done when the way is clear, not when the app is built.</p>
+      </article>
+      <article class="card">
+        <span class="tag">One session, in a repo</span>
+        <h3>Grill with Docs</h3>
+        <p>The same interview as Grill Me, pointed at the codebase and served on the Card UI. Facts are looked up via subagents. Decisions stay with you.</p>
+        <ul class="plain">
+          <li>A settled term is written to <code>GLOSSARY.md</code> at that moment. The file is vocabulary only.</li>
+          <li>An ADR under <code>docs/adr/</code> is offered only when the choice is hard to reverse, surprising without context, and a real trade-off.</li>
+          <li>When the frontier is empty, write one buildable spec on disk and hand off to Goldfish — no product code yet.</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <section class="layer" id="ku">
+    <div class="kicker"><span class="num">Layer 2 · how the questions are asked</span></div>
+    <h2>Grill with UI</h2>
+    <p class="lede">Jason Ku’s page, plain HTML. One card at a time. Lettered options. The recommendation is outlined. Rating chips sit under each option. Terms live in the header. The desk is three columns: the round list, the card, the thread.</p>
+    <div class="desk" id="desk">
+      <nav aria-label="Questions">
+        <div class="round-label">Round 1 · current</div>
+        <div class="item selected" data-q="q1"><span class="id">Q1</span><span class="t">Where does a term land?</span></div>
+        <div class="item" data-q="q2"><span class="id">Q2</span><span class="t">When is an ADR worth a file?</span></div>
+        <div class="round-label">Round 2</div>
+        <div class="item" data-q="q3"><span class="id">Q3</span><span class="t">Who reads the spec?</span></div>
+      </nav>
+      <div class="sheet">
+        <div class="crumb"><span id="crumb-id">Q1 · round 1</span><span>root</span></div>
+        <div class="imp">Decide carefully <span id="level-why">high stakes, close call</span></div>
+        <h3 id="q-title">Where does a term land?</h3>
+        <p class="body" id="q-body">The interview just agreed what a word means. The next session should not have to invent it again.</p>
+        <div id="options"></div>
+        <p class="why" id="why"></p>
+      </div>
+      <aside>
+        <p class="aside-k">Discussion</p>
+        <p class="msg"><span class="who">you</span><br>Is the glossary allowed to hold the plan?</p>
+        <p class="msg"><span class="who">agent</span><br>No. A glossary is words. The plan is the spec. An ADR is only the hard trade-off.</p>
+      </aside>
+    </div>
+  </section>
+
+  <section class="layer" id="goldfish">
+    <div class="kicker"><span class="num">Layer 3 · spec gate</span></div>
+    <h2>Goldfish</h2>
+    <p class="lede">After a spec is on disk, three fresh readers grade that file. They cannot see the chat, cannot see each other, and cannot edit the file. This is not a code review and not a second grill.</p>
+    <div class="grid three">
+      <article class="reader">
+        <span class="tag">Naive</span>
+        <h3>Can a stranger follow it?</h3>
+        <p>What is missing for someone who was not in the room to carry the file out and build from it.</p>
+      </article>
+      <article class="reader">
+        <span class="tag">Skeptic</span>
+        <h3>Does this need to exist?</h3>
+        <p>Does the repo already do this. A new face on a seam that is already there is not a second seam.</p>
+      </article>
+      <article class="reader">
+        <span class="tag">Hostile</span>
+        <h3>What breaks?</h3>
+        <p>The sentence that contradicts another sentence, and the sentence that leaves the builder choosing.</p>
+      </article>
+    </div>
+    <div class="grid four" style="margin-top: 12px">
+      <article class="move"><h3>Fix</h3><p>The file changes. Replace the sentence the hole named. Do not leave the old line beside the new one.</p></article>
+      <article class="move"><h3>Contest</h3><p>Only if the file already contains the answer. “We meant that” is not a contest.</p></article>
+      <article class="move"><h3>Hand back</h3><p>The answer lives only in a person’s head. A timeout is not a yes. Do not write the recommended option.</p></article>
+      <article class="move"><h3>Drop</h3><p>A nit, or a finding outside the fence. The fence says what this feature is not.</p></article>
+    </div>
+    <p class="lede" style="margin-bottom: 0">Hard 2-round token budget by default (at most 6 fresh readers). If Round 1 has zero valid Blockers or Majors, it passes immediately. On Round 2, any remaining non-blocking Majors are filed automatically as <code>goldfish-followup</code> issues on Forgejo or GitHub instead of looping into Round 3.</p>
+    <div class="note">
+      <b>Token-capped semi-autonomous gate.</b> Readers grade every finding on a 4-level rubric (<code>Blocker</code>, <code>Major</code>, <code>Minor</code>, <code>Nit</code>). Unambiguous fixes, contests, drops, and Round 2 follow-up issue filing run automatically; only genuine <code>Hand back</code> product decisions are batched into a single approval prompt.
+    </div>
+  </section>
+
+  <section class="layer" id="transport">
+    <div class="kicker"><span class="num">Layer 4 · how the page talks to the agent</span></div>
+    <h2>Local Node</h2>
+    <p class="lede">Plain <code>node:http</code>. No Express. One process per grill. The session is files. The page never talks to the model.</p>
+    <div class="flow">
+      <div><b>state.json</b> The agent’s file. Questions, recommendations, threads, terms. Changed only through patch.</div>
+      <div><b>events.jsonl</b> The page’s file. One line per Send. Nobody writes the other’s file.</div>
+      <div><b>Poll</b> The page fetches <code>/state</code> about once a second and repaints the cards.</div>
+      <div><b>Wait &amp; Wake</b> Use <code>node skills/grill-with-ui/server.mjs wait --session &lt;dir&gt; --timeout 600</code> in any harness (exits <code>124</code> on timeout — never treated as approval), or <code>monitor.mjs</code> with isolated <code>GRILL_AGENT_CMD</code> hooks.</div>
+    </div>
+    <p class="lede">The agent sends the next round inside <code>node skills/grill-with-ui/server.mjs patch --session &lt;dir&gt;</code>. The command answers with counts, not the whole file. The page sees the new questions on the next poll.</p>
+  </section>
+
+  <section class="layer" id="stack">
+    <div class="kicker"><span class="num">Layer 5 · autonomous build &amp; final check</span></div>
+    <h2>Hands-off to Forgejo or GitHub PR</h2>
+    <p class="lede">Once Goldfish passes (max 2 rounds), the pipeline runs straight through without nagging between steps — regardless of the target repo’s language, stack, or host (Forgejo or GitHub).</p>
+    <div class="stack-row" aria-label="Autonomous build chain">
+      <span class="pill">to-tickets</span>
+      <span class="pill">implement-spec</span>
+      <span class="pill">TDD</span>
+      <span class="pill">code-review (1-pass)</span>
+      <span class="pill">commit-push-pr</span>
+      <span class="pill">Forgejo / GitHub PR</span>
+    </div>
+    <p class="lede" style="margin-bottom: 0">Tickets land on Forgejo or GitHub, parallel vertical slices are built test-first, a single-pass two-axis review checks Standards and Spec drift (filing any lingering non-blocking items as <code>review-followup</code>), and one clean PR arrives for Touchpoint 3.</p>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  var terms = document.getElementById("terms");
+  var termsBtn = document.getElementById("terms-toggle");
+  var stored = null;
+  try { stored = localStorage.getItem("grill-senju-theme"); } catch (e) {}
+  function applyTheme(mode) {
+    if (mode === "light" || mode === "dark") root.setAttribute("data-theme", mode);
+    else root.removeAttribute("data-theme");
+    document.querySelectorAll(".seg").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-theme") === (mode || "system") ? "true" : "false");
+    });
+    try { localStorage.setItem("grill-senju-theme", mode || "system"); } catch (e) {}
+  }
+  applyTheme(stored || "system");
+  document.querySelectorAll(".seg").forEach(function (b) {
+    b.addEventListener("click", function () { applyTheme(b.getAttribute("data-theme")); });
+  });
+  termsBtn.addEventListener("click", function () {
+    var open = terms.classList.toggle("show");
+    termsBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest("#terms") && !e.target.closest("#terms-toggle")) {
+      terms.classList.remove("show");
+      termsBtn.setAttribute("aria-expanded", "false");
+    }
+  });
+
+  var questions = {
+    q1: {
+      round: "Q1 · round 1",
+      level: "high stakes, close call",
+      title: "Where does a term land?",
+      body: "The interview just agreed what a word means. The next session should not have to invent it again.",
+      why: "Why A. The glossary is the shared language. A design doc is the plan, and it is written later. Its weakest axis is cost: someone has to keep the file honest.",
+      options: [
+        { k: "A", text: "GLOSSARY.md, the moment the term settles.", rec: true, chips: [["ux", "g", "good"], ["correct", "g", "good"], ["risk", "x", "mixed"], ["cost", "x", "mixed"]] },
+        { k: "B", text: "The design doc, in a batch at the end.", chips: [["ux", "x", "mixed"], ["correct", "p", "poor"], ["risk", "p", "poor"], ["cost", "g", "good"]] },
+        { k: "C", text: "Nowhere. The chat is enough.", chips: [["ux", "p", "poor"], ["correct", "p", "poor"], ["risk", "p", "poor"], ["cost", "g", "good"]] }
+      ]
+    },
+    q2: {
+      round: "Q2 · round 1",
+      level: "high stakes, clear answer",
+      title: "When is an ADR worth a file?",
+      body: "Most decisions should not become architecture records. A fat folder is how a record stops being read.",
+      why: "Why A. All three gates, or no file. A session with a sharper glossary and zero ADRs is working.",
+      options: [
+        { k: "A", text: "Only when it is hard to reverse, surprising later, and a real trade-off.", rec: true, chips: [["ux", "g", "good"], ["correct", "g", "good"], ["risk", "g", "good"], ["cost", "g", "good"]] },
+        { k: "B", text: "Every choice the interview made.", chips: [["ux", "p", "poor"], ["correct", "x", "mixed"], ["risk", "p", "poor"], ["cost", "p", "poor"]] }
+      ]
+    },
+    q3: {
+      round: "Q3 · round 2",
+      level: "high stakes, clear answer",
+      title: "Who reads the spec?",
+      body: "The spec is on disk. The people who wrote it can still hear what they meant. A stranger cannot.",
+      why: "Why A. Goldfish is three fresh chats. The same context grading its own spec is not a stranger.",
+      options: [
+        { k: "A", text: "Naive, skeptic, and hostile, with no memory of the chat.", rec: true, chips: [["ux", "g", "good"], ["correct", "g", "good"], ["risk", "x", "mixed"], ["cost", "x", "mixed"]] },
+        { k: "B", text: "The same session, reading it back.", chips: [["ux", "x", "mixed"], ["correct", "p", "poor"], ["risk", "p", "poor"], ["cost", "g", "good"]] }
+      ]
+    }
+  };
+
+  var selected = "q1";
+  var chosen = {};
+  var box = document.getElementById("options");
+
+  function chipClass(kind) { return kind === "g" ? "g" : kind === "p" ? "p" : "x"; }
+
+  function paint() {
+    var q = questions[selected];
+    document.getElementById("crumb-id").textContent = q.round;
+    document.getElementById("level-why").textContent = q.level;
+    document.getElementById("q-title").textContent = q.title;
+    document.getElementById("q-body").textContent = q.body;
+    document.getElementById("why").innerHTML = q.why.replace(/^Why ([A-C])\./, "<b>Why $1.</b>");
+    box.innerHTML = q.options.map(function (o) {
+      var cls = "opt" + (o.rec ? " rec" : "") + (chosen[selected] === o.k ? " chosen" : "");
+      var tag = o.rec ? '<div class="tag">Recommended</div>' : "";
+      var chips = o.chips.map(function (c) {
+        return '<span class="chip ' + chipClass(c[1]) + '">' + c[0] + " · " + c[2] + "</span>";
+      }).join("");
+      return '<div class="' + cls + '" data-k="' + o.k + '" role="button" tabindex="0"><div class="k">' + o.k + '</div><div>' + tag + o.text + '<div class="chips">' + chips + "</div></div></div>";
+    }).join("");
+    document.querySelectorAll(".item").forEach(function (el) {
+      el.classList.toggle("selected", el.getAttribute("data-q") === selected);
+    });
+  }
+
+  document.getElementById("desk").addEventListener("click", function (e) {
+    var item = e.target.closest(".item");
+    if (item) { selected = item.getAttribute("data-q"); paint(); return; }
+    var opt = e.target.closest(".opt");
+    if (opt) { chosen[selected] = opt.getAttribute("data-k"); paint(); }
+  });
+  paint();
+})();
+</script>
+</body>
+</html>
