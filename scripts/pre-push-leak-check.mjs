@@ -127,7 +127,7 @@ const IPV4_RE = /(?<![0-9.])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?![0-9.])/g;
 const PRIVATE_KEY_RE = /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g;
 const PROVIDER_TOKEN_RE =
   /\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g;
-const BEARER_RE = /Authorization:\s*Bearer\s+([A-Za-z0-9._~+/=-]{16,})/gi;
+const AUTH_HEADER_RE = /Authorization:\s*(?:Bearer|token)\s+([A-Za-z0-9._~+/=-]{16,})/gi;
 const UNIX_HOME_RE = /(?:^|[^A-Za-z0-9_])(\/(?:home|Users)\/([A-Za-z0-9._-]+)\/)/g;
 const WIN_HOME_RE = /([A-Za-z]:\\Users\\([A-Za-z0-9._-]+)\\)/g;
 
@@ -170,8 +170,23 @@ function loadDenylist(repo) {
   return Array.from(terms);
 }
 
-function scanLine(line, location, denylist, findings, { allowIgnore = true } = {}) {
-  if (allowIgnore && line.includes("leak-check:ignore")) return;
+function loadAllowlist(repo) {
+  const entries = new Set();
+  const file = path.join(repo, ".leak-check-allowlist");
+  if (!fs.existsSync(file)) return entries;
+  try {
+    const content = fs.readFileSync(file, "utf8");
+    for (const raw of content.split(/\r?\n/)) {
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      entries.add(trimmed);
+    }
+  } catch { /* ignore unreadable allowlist */ }
+  return entries;
+}
+
+function scanLine(line, location, denylist, findings) {
+  // Never allow same-line inline ignore markers to silence leaks.
 
   for (const m of line.matchAll(IPV4_RE)) {
     const ip = m[1];
@@ -190,10 +205,10 @@ function scanLine(line, location, denylist, findings, { allowIgnore = true } = {
     findings.push({ rule: "provider-token", location, preview: redact(m[0]) });
   }
 
-  for (const m of line.matchAll(BEARER_RE)) {
+  for (const m of line.matchAll(AUTH_HEADER_RE)) {
     const tok = m[1];
     if (!isBearerPlaceholder(tok)) {
-      findings.push({ rule: "bearer-token", location, preview: redact(tok) });
+      findings.push({ rule: "auth-header-token", location, preview: redact(tok) });
     }
   }
 
@@ -232,6 +247,7 @@ function isBinaryBuffer(buf) {
 }
 
 function scanFullTree(repo, denylist, findings) {
+  const allowlist = loadAllowlist(repo);
   const raw = runGit(repo, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
   const files = Array.from(new Set(raw.split("\0").filter(Boolean)));
   if (files.length === 0) {
@@ -258,7 +274,9 @@ function scanFullTree(repo, denylist, findings) {
     if (isBinaryBuffer(buf)) continue;
     const lines = buf.toString("utf8").split(/\r?\n/);
     for (let idx = 0; idx < lines.length; idx++) {
-      scanLine(lines[idx], `${relPath}:${idx + 1}`, denylist, findings, { allowIgnore: true });
+      const loc = `${relPath}:${idx + 1}`;
+      if (allowlist.has(loc)) continue;
+      scanLine(lines[idx], loc, denylist, findings);
     }
   }
 }
@@ -294,7 +312,7 @@ function scanPatchText(patchText, denylist, findings, { commitPrefix = null } = 
     if (currentFile && rawLine.startsWith("+") && !rawLine.startsWith("+++")) {
       const added = rawLine.slice(1);
       const loc = currentCommit ? `${currentCommit}:${currentFile}:${lineNo}` : `${currentFile}:${lineNo}`;
-      scanLine(added, loc, denylist, findings, { allowIgnore: true });
+      scanLine(added, loc, denylist, findings);
       lineNo += 1;
     }
   }
@@ -332,7 +350,7 @@ function scanCommitHistory(repo, rangeArgs, denylist, findings) {
     if (!sha) continue;
     const shortSha = sha.slice(0, 7);
     for (const line of msg.split(/\r?\n/)) {
-      scanLine(line, `commit:${shortSha}`, denylist, findings, { allowIgnore: false });
+      scanLine(line, `commit:${shortSha}`, denylist, findings);
     }
   }
 }

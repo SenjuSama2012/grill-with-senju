@@ -121,7 +121,10 @@ extract_http_origin() {
 }
 
 resolve_forgejo_host() {
-  local raw="" candidate="" line="" tracker="$TARGET/docs/agents/issue-tracker.md" remote_url=""
+  local raw="" candidate="" line=""
+
+  # Only trust the user's own explicit configuration ($FORGEJO_URL or ~/.config/forgejo/host).
+  # Never read a token destination from a target repository's files or git remotes (prevents token exfiltration).
 
   # 1. Explicit $FORGEJO_URL env var
   if [ -n "${FORGEJO_URL:-}" ]; then
@@ -153,40 +156,6 @@ resolve_forgejo_host() {
       return 2
     fi
   fi
-
-  # 3. Explicit non-placeholder - **Host:** URL in $TARGET/docs/agents/issue-tracker.md
-  if [ -f "$tracker" ]; then
-    while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in
-        *"- **Host:**"*)
-          case "$line" in
-            *example.com*|*example.invalid*|*"<"*|*"\$FORGEJO_URL"*) continue ;;
-          esac
-          if [[ "$line" =~ (https?://[^[:space:]\`\)\"\']+) ]]; then
-            if candidate="$(validate_forgejo_host "${BASH_REMATCH[1]}")"; then
-              printf '%s' "$candidate"
-              return 0
-            fi
-          fi
-          ;;
-      esac
-    done < "$tracker"
-  fi
-
-  # 4. Origin extracted from git remote get-url forgejo ($TARGET first, then $ROOT)
-  for repo_dir in "$TARGET" "$ROOT"; do
-    [ -d "$repo_dir" ] || continue
-    remote_url="$(git -C "$repo_dir" remote get-url forgejo 2>/dev/null || true)"
-    [ -n "$remote_url" ] || continue
-    if raw="$(extract_http_origin "$remote_url")"; then
-      if candidate="$(validate_forgejo_host "$raw")"; then
-        printf '%s' "$candidate"
-        return 0
-      fi
-    fi
-    # SSH remotes cannot infer HTTP(S) scheme/port; yield no candidate and fall through.
-    break
-  done
 
   return 0
 }
@@ -295,12 +264,12 @@ const block = [
   start,
   "## Grill with Senju",
   "",
-  "- **Workflow:** Follow `skills/grill-with-senju/SKILL.md` (3 touchpoints: Design on Card UI → Token-capped Goldfish gate → Autonomous `to-tickets` / `implement-spec` / single-pass `code-review` / `commit-push-pr` → Final PR review).",
+  "- **Workflow:** Follow `skills/grill-with-senju/SKILL.md` (3 touchpoints: Design on Card UI → Token-capped Goldfish gate → Autonomous `to-tickets` / `implement-spec` / single-pass `code-review` / local commit → Human confirmation before `git push` & PR → Final PR review).",
   "- **Chat + UI parity:** Write every interview question, lettered option, and recommendation in the chat transcript as well as on the Card UI (`skills/grill-with-ui/server.mjs`). A voice summary may accompany it, never replace it.",
   "- **Goldfish gate (max 2 rounds):** Never start implementation before the spec passes `skills/goldfish/SKILL.md` (except `issue-runner` Fast Track for already-clear bugs and follow-ups). Early-exit on a clean Round 1; on Round 2, auto-fix unambiguous defects, batch only true Hand-Back decisions, and auto-file leftover non-blocking Majors and non-trivial Minors as `goldfish-followup` issues on Forgejo or GitHub instead of looping.",
   "- **Single-pass review & anti-churn:** Run `code-review` **once** per branch, fix only hard standard violations and spec failures in **one** pass (never loop into a second review/fix cycle), and auto-file remaining non-blocking Majors, non-trivial Minors/smells, and unrelated pre-existing bugs as `review-followup` issues instead of derailing feature work.",
   "- **Follow-up issue contract (strict paths & agent-ready format):** Every `goldfish-followup` and `review-followup` issue (from `skills/goldfish/SKILL.md` or `skills/code-review/SKILL.md`) **must** use the 7-section agent-ready template (`Context`, `Finding`, `Why It Matters`, `Affected Surface`, `Proposed Fix / Decision Needed`, `Acceptance Criteria`, `Out of Scope`) and explicitly cite the exact repo-relative **Spec / Source Path**, **Report Path**, and `path:Lstart-Lend` quotes — never omit paths or hardcode repo-specific wording.",
-  "- **PRs & follow-ups (Forgejo or GitHub):** Every pull request must go through `skills/commit-push-pr/SKILL.md` and `skills/pr/SKILL.md` (running the pre-PR follow-up safety check, pushing explicitly to `forgejo` or GitHub `origin`, and listing every `goldfish-followup` / `review-followup` issue under `## Follow-Up Issues`).",
+  "- **PRs & follow-ups (Forgejo or GitHub):** Every pull request must go through `skills/commit-push-pr/SKILL.md` and `skills/pr/SKILL.md` (running the pre-PR follow-up safety check, pausing for explicit human confirmation before `git push` or PR creation, pushing explicitly to `forgejo` or GitHub `origin`, and listing every `goldfish-followup` / `review-followup` issue under `## Follow-Up Issues`).",
   "- **Pulling & fixing issues:** Use `skills/issue-runner/SKILL.md` to pull open Forgejo/GitHub issues, rank them by severity/blast radius, pick one with the user, and route it into Fast Track (`implement` + `commit-push-pr`) or Design Track (`grill-with-senju`) with `Closes #<n>`.",
   "- **Security & pre-push leak gate:** Follow `skills/security-standards/SKILL.md` (Trust & Privacy Boundary in Touchpoint 1, 7-point Hostile Security Pass in Goldfish, security triggers in `implement`/`implement-spec`/`code-review`). Always run `node scripts/pre-push-leak-check.mjs` before `git push` (fail closed), and use `skills/public-release/SKILL.md` for clean-history public GitHub snapshots.",
   "- **AI co-author attribution (non-negotiable):** Every git commit written or assisted by an AI agent **must** include an accurate `Co-Authored-By:` trailer identifying the model/harness (e.g., `Co-Authored-By: Grok <noreply@x.ai>`, `Co-Authored-By: Gemini <noreply@google.com>`, `Co-Authored-By: Claude <noreply@anthropic.com>`) after a blank line at the end of the commit message so Forgejo and GitHub credit AI contributors accurately.",
@@ -347,15 +316,23 @@ install_helper() {
     return 0
   fi
   if [ ! -s "$HELPER" ]; then
-    local token login
-    token="$(tr -d '\r\n' < "$TOKEN_FILE")"
-    case "$token" in
-      ""|*[[:space:]\"\\]*)
-        forgejo_issue "Invalid Forgejo token format in ${TOKEN_FILE}" "Remove whitespace, quotes, or backslashes from ${TOKEN_FILE}."
-        return
-        ;;
-    esac
-    login="$(printf 'header = "Authorization: token %s"\n' "$token" | curl -fsS --max-time 5 -K - "${HOST}/api/v1/user" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{try{process.stdout.write(JSON.parse(s).login||"")}catch{}})')"
+    local login cfg_tmp
+    cfg_tmp="$(umask 077 && mktemp)" || {
+      forgejo_issue "Could not create temp curl config" "Check TMPDIR permissions."
+      return
+    }
+    if ! node -e '
+      const fs = require("node:fs");
+      const token = fs.readFileSync(process.argv[1], "utf8").replace(/[\r\n]/g, "");
+      if (!token || /[\s"\\]/.test(token)) process.exit(2);
+      fs.writeFileSync(process.argv[2], `header = "Authorization: token ${token}"\n`, { mode: 0o600 });
+    ' "$TOKEN_FILE" "$cfg_tmp" 2>/dev/null; then
+      rm -f "$cfg_tmp"
+      forgejo_issue "Invalid Forgejo token format in ${TOKEN_FILE}" "Remove whitespace, quotes, or backslashes from ${TOKEN_FILE}."
+      return
+    fi
+    login="$(curl -fsS --max-time 5 -K "$cfg_tmp" "${HOST}/api/v1/user" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{try{process.stdout.write(JSON.parse(s).login||"")}catch{}})')"
+    rm -f "$cfg_tmp"
     case "$login" in
       ""|*[!A-Za-z0-9._-]*)
         forgejo_issue "Could not write ${HELPER}" "Forgejo API at ${HOST} did not return a login. Check token and connectivity."
@@ -442,7 +419,7 @@ machine_checks() {
   fi
 
   if [ -z "${HOST}" ]; then
-    forgejo_issue "Forgejo host is unset (skipped Forgejo checks)" "Set FORGEJO_URL, create ~/.config/forgejo/host, or add an HTTP(S) forgejo remote."
+    forgejo_issue "Forgejo host is unset (skipped Forgejo checks)" "Set FORGEJO_URL or create ~/.config/forgejo/host (target repo hosts are not trusted for token auth)."
   else
     if [ -s "${TOKEN_FILE}" ]; then
       pass "Forgejo token file exists at ${TOKEN_FILE}"

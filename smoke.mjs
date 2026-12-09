@@ -141,6 +141,18 @@ async function runSuite() {
   }).trim();
   if (liveUrl !== url) fail("url mismatch: " + liveUrl + " vs " + url);
 
+  const sessionToken = execFileSync(node, [SERVER, "token", "--session", dir], {
+    cwd: HERE,
+    env: baseEnv,
+    encoding: "utf8",
+  }).trim();
+  if (sessionToken.length < 32) fail("expected >= 32-char session token");
+  const secretStat = fs.statSync(path.join(dir, "session.secret"));
+  if ((secretStat.mode & 0o777) !== 0o600) {
+    fail("expected session.secret mode 0600, got " + (secretStat.mode & 0o777).toString(8));
+  }
+  const exactOrigin = new URL(url).origin;
+
   const listed = JSON.parse(execFileSync(node, [SERVER, "list"], {
     cwd: HERE,
     env: baseEnv,
@@ -150,24 +162,61 @@ async function runSuite() {
     fail("list did not report active session: " + JSON.stringify(listed));
   }
 
-  // 4. Verify CSRF guards on POST /send (bad Origin -> 403, text/plain -> 415).
+  // 4. Verify per-session auth (F1), strict exact-port Origin (F1), content-type, fixed JSON error (F8).
+  const unauthState = await fetch(url + "state", { cache: "no-store" });
+  if (unauthState.status !== 401) fail("expected 401 for unauthenticated GET /state, got " + unauthState.status);
+
+  const unauthEvents = await fetch(url + "events", { cache: "no-store" });
+  if (unauthEvents.status !== 401) fail("expected 401 for unauthenticated GET /events, got " + unauthEvents.status);
+
+  const unauthSend = await fetch(url + "send", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: exactOrigin },
+    body: JSON.stringify({ actions: [{ type: "answer", q: "q1", kind: "accept", option: "A" }] }),
+  });
+  if (unauthSend.status !== 401) fail("expected 401 for unauthenticated POST /send, got " + unauthSend.status);
+
+  const missingOrigin = await fetch(url + "send", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-grill-token": sessionToken },
+    body: JSON.stringify({ actions: [{ type: "answer", q: "q1", kind: "accept", option: "A" }] }),
+  });
+  if (missingOrigin.status !== 403) fail("expected 403 for missing Origin POST, got " + missingOrigin.status);
+
+  const otherLoopbackOrigin = await fetch(url + "send", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-grill-token": sessionToken, origin: "http://127.0.0.1:9" },
+    body: JSON.stringify({ actions: [{ type: "answer", q: "q1", kind: "accept", option: "A" }] }),
+  });
+  if (otherLoopbackOrigin.status !== 403) fail("expected 403 for other loopback port Origin, got " + otherLoopbackOrigin.status);
+
   const badOrigin = await fetch(url + "send", {
     method: "POST",
-    headers: { "content-type": "application/json", origin: "https://evil.example" },
+    headers: { "content-type": "application/json", "x-grill-token": sessionToken, origin: "https://evil.example" },
     body: JSON.stringify({ actions: [{ type: "answer", q: "q1", kind: "accept", option: "A" }] }),
   });
   if (badOrigin.status !== 403) fail("expected 403 for cross-origin POST, got " + badOrigin.status);
 
   const badCt = await fetch(url + "send", {
     method: "POST",
-    headers: { "content-type": "text/plain" },
+    headers: { "content-type": "text/plain", "x-grill-token": sessionToken, origin: exactOrigin },
     body: JSON.stringify({ actions: [{ type: "answer", q: "q1", kind: "accept", option: "A" }] }),
   });
   if (badCt.status !== 415) fail("expected 415 for text/plain POST, got " + badCt.status);
 
+  const badJson = await fetch(url + "send", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-grill-token": sessionToken, origin: exactOrigin },
+    body: "{not-valid-json",
+  });
+  const badJsonBody = await badJson.json();
+  if (badJson.status !== 400 || badJsonBody.error !== "Invalid JSON") {
+    fail("expected fixed 'Invalid JSON' 400 error, got " + badJson.status + " " + JSON.stringify(badJsonBody));
+  }
+
   const nullBody = await fetch(url + "send", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-grill-token": sessionToken, origin: exactOrigin },
     body: "null",
   });
   if (nullBody.status !== 400) fail("expected 400 for JSON null POST, got " + nullBody.status);
@@ -194,19 +243,28 @@ async function runSuite() {
   let wOut = "";
   waitProc.stdout.on("data", (c) => { wOut += c.toString("utf8"); });
 
-  const stateRes = await fetch(url + "state", { cache: "no-store" });
+  const stateRes = await fetch(url + "state", { cache: "no-store", headers: { "x-grill-token": sessionToken } });
   if (!stateRes.ok) fail("GET /state " + stateRes.status);
   const state = await stateRes.json();
   if (state.topic !== "smoke" || state.questions.length !== 1) fail("unexpected state: " + JSON.stringify(state));
 
   const sendRes = await fetch(url + "send", {
     method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ actions: [{ type: "answer", q: "q1", kind: "accept", option: "A" }] }),
+    headers: { "content-type": "application/json", "x-grill-token": sessionToken, origin: exactOrigin },
+    body: JSON.stringify({ actions: [{ type: "answer", q: "q1", kind: "accept", option: "A", note: "UNIQUE_ANSWER_TEXT_99" }] }),
   });
   if (!sendRes.ok) fail("POST /send " + sendRes.status);
   const sent = await sendRes.json();
   if (!sent.ok || sent.seq !== 1) fail("unexpected send reply " + JSON.stringify(sent));
+
+  // Verify audit.jsonl logged accept & reject without secrets or answer text (F8).
+  const auditContent = fs.readFileSync(path.join(dir, "audit.jsonl"), "utf8");
+  if (!auditContent.includes('"result":"reject_auth"') || !auditContent.includes('"result":"accept"')) {
+    fail("audit.jsonl missing expected accept/reject entries: " + auditContent);
+  }
+  if (auditContent.includes(sessionToken) || auditContent.includes("UNIQUE_ANSWER_TEXT_99")) {
+    fail("audit.jsonl leaked secret or answer body");
+  }
 
   const wCode = await new Promise((resolve) => waitProc.on("exit", resolve));
   if (wCode !== 0 || !wOut.includes('"seq":1')) {
@@ -266,8 +324,9 @@ async function runSuite() {
   }
   if (!deadFailed) fail("url should fail on dead pid");
 
-  // 9. Verify noisy GRILL_AGENT_CMD stdout does not corrupt monitor NDJSON / wake.jsonl.
-  const hookEnv = { ...baseEnv, GRILL_AGENT_CMD: "echo NOISY_HOOK_STDOUT" };
+  // 9. Verify noisy GRILL_AGENT_CMD stdout does not corrupt monitor NDJSON AND shell metacharacters are NOT interpreted (F6).
+  const shellSentinel = path.join(tmpHome, "shell-injection-sentinel");
+  const hookEnv = { ...baseEnv, GRILL_AGENT_CMD: `echo NOISY_HOOK_STDOUT; touch ${shellSentinel}` };
   const mon2 = track(spawn(node, [MONITOR, "--session", dir], {
     cwd: HERE,
     env: hookEnv,
@@ -279,15 +338,20 @@ async function runSuite() {
   mon2.stderr.on("data", (c) => { err2 += c.toString("utf8"); });
   await waitFor(() => readyUrl(out2), 5000, "ready2", () => out2 + err2);
   const url2 = readyUrl(out2);
+  const origin2 = new URL(url2).origin;
   const res2 = await fetch(url2 + "send", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-grill-token": sessionToken, origin: origin2 },
     body: JSON.stringify({ actions: [{ type: "answer", q: "q2", kind: "text", text: "hook-test" }] }),
   });
   if (!res2.ok) fail("second POST /send failed");
   await waitFor(() => fs.readFileSync(wake, "utf8").includes('"seq":2'), 3000, "wake seq 2", () => out2 + err2);
+  await new Promise((r) => setTimeout(r, 150));
   if (out2.includes("NOISY_HOOK_STDOUT")) {
     fail("hook stdout leaked into monitor stdout");
+  }
+  if (fs.existsSync(shellSentinel)) {
+    fail("GRILL_AGENT_CMD executed shell metacharacter (shell: true regression)");
   }
   await stopProc(mon2);
 
@@ -363,7 +427,7 @@ async function runSuite() {
     fail("GET / missing strict content-security-policy header: " + cspHeader);
   }
 
-  const stateRes3 = await fetch(url3.href + "state");
+  const stateRes3 = await fetch(url3.href + "state", { headers: { "x-grill-token": sessionToken } });
   const stateJson3 = await stateRes3.json();
   const qPrev = (stateJson3.questions || []).find((q) => q.id === "q-prev");
   if (!qPrev || !qPrev.preview || qPrev.preview.variants.length !== 2) {
@@ -499,10 +563,23 @@ async function runSuite() {
     fail("leak-check redaction format mismatch (expected *** and ghp...1l2): " + r.stderr);
   }
 
-  // 4. leak-check:ignore suppresses intentional file lines
+  // 4. Inline leak-check:ignore MUST NOT silence secrets (F5); Authorization: token header MUST be caught (F5).
   fs.writeFileSync(path.join(leakRoot, "leaks.txt"), "host=" + synPrivateIp + " # leak-check:ignore\n");
   r = runLeak(["--full-tree"]);
-  if (r.status !== 0) fail("leak-check:ignore did not suppress file line: " + r.stderr);
+  if (r.status !== 1 || !r.stderr.includes("private-ip")) {
+    fail("inline leak-check:ignore bypassed leak gate (F5 regression): " + r.stderr);
+  }
+  const synForgejoHeader = "Authorization: " + "token " + "0123456789abcdef0123456789abcdef01234567";
+  fs.writeFileSync(path.join(leakRoot, "leaks.txt"), synForgejoHeader + "\n");
+  r = runLeak(["--full-tree"]);
+  if (r.status !== 1 || !r.stderr.includes("auth-header-token")) {
+    fail("Authorization: token header was not caught (F5 regression): " + r.stderr);
+  }
+  // Explicit reviewed .leak-check-allowlist (file:line) exempts a synthetic fixture cleanly.
+  fs.writeFileSync(path.join(leakRoot, ".leak-check-allowlist"), "leaks.txt:1\n");
+  r = runLeak(["--full-tree"]);
+  if (r.status !== 0) fail("explicit .leak-check-allowlist did not exempt reviewed fixture: " + r.stderr);
+  fs.unlinkSync(path.join(leakRoot, ".leak-check-allowlist"));
   fs.unlinkSync(path.join(leakRoot, "leaks.txt"));
 
   // 5. Forbidden filenames (.env, prod.env, secret.pem) blocked; deletion allowed

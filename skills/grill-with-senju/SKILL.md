@@ -13,7 +13,7 @@ Before starting Touchpoint 1 in a target repo, verify `docs/agents/issue-tracker
 
 ## The 3-Touchpoint Contract
 
-Minimize human interruptions and cap token burn. Keep the user in the loop **only** at the three touchpoints below; everything between Touchpoint 2 and Touchpoint 3 runs autonomously without pausing for permission at each handoff.
+Minimize human interruptions and cap token burn. Keep the user in the loop at the design interview, Goldfish hand-backs, and **an explicit confirmation before `git push` / PR creation**; everything from `to-tickets` through `implement-spec`, single-pass `code-review`, and local commits runs autonomously, then stops before pushing until the user confirms.
 
 ### Touchpoint 1 — Front-End Design (Human + Agent · "The Elephant")
 * **Strict rule:** Do **not** write product code during design.
@@ -43,7 +43,7 @@ Once Goldfish passes, execute these three stages straight through using the **Au
 
 1. **`skills/to-tickets/SKILL.md`** — break the verified spec into tracer-bullet vertical slices with blocking edges on the configured tracker (Forgejo, GitHub, or local).
 2. **`skills/implement-spec/SKILL.md`** (with `skills/tdd/SKILL.md`, `skills/codebase-design/SKILL.md`, and `skills/security-standards/SKILL.md` on security-sensitive surfaces) — build unblocked slices in parallel on an integration branch, tests first at the agreed seams, then run its built-in two-axis `code-review` (**Standards** + **Spec Drift**) against the base branch in **one fix pass** (filing any remaining non-blocking Majors or non-trivial Minors/smells as agent-ready `review-followup` issues on Forgejo or GitHub rather than looping).
-3. **`skills/commit-push-pr/SKILL.md`** (with `skills/pr/SKILL.md` and `scripts/pre-push-leak-check.mjs`) — run the automated pre-push secret/PII leak gate (fail closed), verify no unfiled leftovers remain (safety-net check), push the verified integration branch to the configured remote (`forgejo` or GitHub `origin`), open the pull request, attach the structured PR body (Summary, Evidence, Merge Danger), and list every filed `goldfish-followup` / `review-followup` issue under `## Follow-Up Issues`. *(For publishing clean-history snapshots from a private Forgejo repo to public GitHub, run `skills/public-release/SKILL.md`.)*
+3. **`skills/commit-push-pr/SKILL.md`** (with `skills/pr/SKILL.md` and `scripts/pre-push-leak-check.mjs`) — run the automated pre-push secret/PII leak gate (fail closed), verify no unfiled leftovers remain (safety-net check), **stop and ask the user for explicit confirmation before `git push` or PR creation**, and once confirmed, push the verified integration branch to the configured remote (`forgejo` or GitHub `origin`), open the pull request, attach the structured PR body (Summary, Evidence, Merge Danger), and list every filed `goldfish-followup` / `review-followup` issue under `## Follow-Up Issues`. *(For publishing clean-history snapshots from a private Forgejo repo to public GitHub, run `skills/public-release/SKILL.md`.)*
 
 #### Autonomous Mode Overrides (Resolving Vendored Skill Collisions)
 When running inside this orchestrator, apply these exact overrides to the vendored Matt Pocock skills:
@@ -53,7 +53,7 @@ When running inside this orchestrator, apply these exact overrides to the vendor
   * Do **not** open a draft PR in Step 3 or mark a draft PR ready in Step 8 (all PR creation goes through `commit-push-pr` + `pr`).
   * Do **not** close tracker tickets early in Step 8 (reference `Closes #<n>` in the final PR body so merging closes them after Touchpoint 3).
   * In Step 7 (`code-review`), pass the repo's default remote base branch (`forgejo/master`, `forgejo/main`, `origin/main`, or `origin/master`) as the fixed point — do **not** ask the user for it, and do **not** run a duplicate second `code-review` afterward. Cap fixes to **one implementer pass** + test verification; file any remaining non-blocking Majors or non-trivial Minors/judgement-call smells as agent-ready `review-followup` issues on the configured tracker per `skills/code-review/SKILL.md` (Step 6) instead of looping.
-* **`commit-push-pr`:** If `implement-spec` already left clean commits on the integration branch with no unstaged changes, skip Step 1 (*Commit*) and proceed straight to Step 2 (Push) → Step 3 (Open PR) → Step 4 (`pr` body + `## Follow-Up Issues` if any were filed) → Step 5 (Attach body).
+* **`commit-push-pr`:** If `implement-spec` already left clean commits on the integration branch with no unstaged changes, skip Step 1 (*Commit*), **always execute Step 2 (Human confirmation before push)**, and only after confirmation proceed to Step 3 (Push) → Step 4 (Open PR) → Step 5 (`pr` body + `## Follow-Up Issues` if any were filed) → Step 6 (Attach body).
 
 ### Touchpoint 3 — Final Review (Human)
 * Present the pull request URL (Forgejo or GitHub), a concise summary of what shipped, the two-axis `code-review` result, and any `goldfish-followup` / `review-followup` issue links. Stop and hand control back to the user.

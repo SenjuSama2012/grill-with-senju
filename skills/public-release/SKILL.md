@@ -68,10 +68,14 @@ When publishing later releases from your private Forgejo repo into the separate 
 # 1. In the private repo: verify sanitized HEAD
 node scripts/pre-push-leak-check.mjs --full-tree
 
-# 2. In the separate public clone: replace tracked files cleanly while preserving .git/
-cd /path/to/<repo>-public
+# 2. In the separate public clone: verify exact directory BEFORE clearing tracked files
+PUBLIC_CLONE="/path/to/<repo>-public"
+PRIVATE_CLONE="/path/to/<repo>-private"
+cd "$PUBLIC_CLONE" || exit 1
+[ "$(pwd -P)" = "$(cd "$PUBLIC_CLONE" && pwd -P)" ] || { echo "ABORT: not in PUBLIC_CLONE" >&2; exit 1; }
+[ "$(pwd -P)" != "$(cd "$PRIVATE_CLONE" && pwd -P)" ] || { echo "ABORT: refusing to wipe PRIVATE_CLONE" >&2; exit 1; }
 git rm -rfq -- .
-git -C /path/to/<repo>-private archive --format=tar HEAD | tar -xf - -C .
+git -C "$PRIVATE_CLONE" archive --format=tar HEAD | tar -xf - -C .
 
 # 3. Stage all files, verify full-tree + GitHub author identity, commit, push, and tag
 git add -A
