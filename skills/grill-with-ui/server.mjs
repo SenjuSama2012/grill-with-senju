@@ -182,7 +182,46 @@ function sessionFiles(dir) {
     lock: path.join(root, ".state.lock"),
     events: path.join(root, "events.jsonl"),
     server: path.join(root, "server.json"),
+    secret: path.join(root, "session.secret"),
+    audit: path.join(root, "audit.jsonl"),
   };
+}
+
+function ensureSessionSecret(files) {
+  if (fs.existsSync(files.secret)) {
+    const existing = fs.readFileSync(files.secret, "utf8").trim();
+    if (existing.length >= 32) {
+      try { fs.chmodSync(files.secret, 0o600); } catch { /* ignore */ }
+      return existing;
+    }
+  }
+  const secret = crypto.randomBytes(32).toString("hex");
+  fs.writeFileSync(files.secret, secret + "\n", { mode: 0o600 });
+  try { fs.chmodSync(files.secret, 0o600); } catch { /* ignore */ }
+  return secret;
+}
+
+function tokenOk(req, expectedSecret) {
+  const raw = req.headers["x-grill-token"];
+  if (typeof raw !== "string" || !raw || !expectedSecret) return false;
+  const a = Buffer.from(raw, "utf8");
+  const b = Buffer.from(expectedSecret, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function auditLog(files, { method, pathname, status, result, secretPresent }) {
+  try {
+    const entry = {
+      at: new Date().toISOString(),
+      method: String(method || ""),
+      path: String(pathname || ""),
+      status: Number(status || 0),
+      result: String(result || ""),
+      secretPresent: Boolean(secretPresent),
+    };
+    fs.appendFileSync(files.audit, JSON.stringify(entry) + "\n", { mode: 0o600 });
+  } catch { /* best-effort audit log */ }
 }
 
 function readServerInfo(file) {
@@ -408,13 +447,40 @@ function lastSeq(file) {
 const hookQueue = [];
 let hookRunning = false;
 
+function parseHookArgv(raw) {
+  const args = [];
+  let cur = "";
+  let quote = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === "\\" && quote === '"' && i + 1 < raw.length) cur += raw[++i];
+      else cur += ch;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (cur.length > 0) { args.push(cur); cur = ""; }
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.length > 0) args.push(cur);
+  return args;
+}
+
 function drainHookQueue() {
   if (hookRunning || hookQueue.length === 0) return;
   const { hook, event } = hookQueue.shift();
+  const argvList = parseHookArgv(String(hook || ""));
+  if (argvList.length === 0) {
+    drainHookQueue();
+    return;
+  }
   hookRunning = true;
-  // Isolate hook stdout onto stderr so server.mjs stdout remains strictly NDJSON for monitor.mjs.
-  const child = spawn(hook, {
-    shell: true,
+  // Run with shell: false (no shell metacharacter interpretation) and isolate hook stdout onto stderr.
+  const child = spawn(argvList[0], argvList.slice(1), {
+    shell: false,
     stdio: ["pipe", "pipe", "inherit"],
     env: { ...process.env, GRILL_SESSION: event.session },
   });
@@ -470,10 +536,10 @@ function hostOk(req) {
   return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host);
 }
 
-function originOk(req) {
+function originOk(req, allowedOrigins) {
   const origin = req.headers.origin;
-  if (!origin) return true;
-  return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(origin));
+  if (typeof origin !== "string" || !origin) return false;
+  return allowedOrigins.has(origin.toLowerCase());
 }
 
 function readBody(req, limit = 1_000_000) {
@@ -532,10 +598,17 @@ function serve(dir) {
     if (!Number.isInteger(port) || port < 0 || port > 65535) die("--port must be an integer between 0 and 65535");
   }
 
+  const sessionSecret = ensureSessionSecret(files);
+  let allowedOrigins = new Set();
+
   const server = http.createServer(async (req, res) => {
+    const rawPath = String(req.url || "/").split("?")[0];
+    const secretPresent = typeof req.headers["x-grill-token"] === "string" && req.headers["x-grill-token"].length > 0;
     try {
-      if (!hostOk(req)) return json(res, 403, { error: "loopback only" });
-      const rawPath = String(req.url || "/").split("?")[0];
+      if (!hostOk(req)) {
+        auditLog(files, { method: req.method, pathname: rawPath, status: 403, result: "reject_host", secretPresent });
+        return json(res, 403, { error: "loopback only" });
+      }
       if (req.method === "GET" && rawPath.startsWith("/assets/")) {
         const filename = rawPath.slice("/assets/".length);
         if (
@@ -565,18 +638,36 @@ function serve(dir) {
         });
       }
       if (req.method === "GET" && url.pathname === "/state") {
+        if (!tokenOk(req, sessionSecret)) {
+          auditLog(files, { method: req.method, pathname: url.pathname, status: 401, result: "reject_auth", secretPresent });
+          return json(res, 401, { error: "unauthorized" });
+        }
         const state = readJson(files.state);
         const pending = readPendingEvents(files);
+        auditLog(files, { method: req.method, pathname: url.pathname, status: 200, result: "accept", secretPresent });
         return json(res, 200, { ...state, pendingSeqs: pending.map((e) => e.seq) });
       }
       if (req.method === "GET" && url.pathname === "/events") {
+        if (!tokenOk(req, sessionSecret)) {
+          auditLog(files, { method: req.method, pathname: url.pathname, status: 401, result: "reject_auth", secretPresent });
+          return json(res, 401, { error: "unauthorized" });
+        }
         const body = fs.existsSync(files.events) ? fs.readFileSync(files.events) : "";
+        auditLog(files, { method: req.method, pathname: url.pathname, status: 200, result: "accept", secretPresent });
         return send(res, 200, body, "application/x-ndjson");
       }
       if (req.method === "POST" && url.pathname === "/send") {
-        if (!originOk(req)) return json(res, 403, { error: "cross-origin POST blocked" });
+        if (!originOk(req, allowedOrigins)) {
+          auditLog(files, { method: req.method, pathname: url.pathname, status: 403, result: "reject_origin", secretPresent });
+          return json(res, 403, { error: "cross-origin POST blocked" });
+        }
+        if (!tokenOk(req, sessionSecret)) {
+          auditLog(files, { method: req.method, pathname: url.pathname, status: 401, result: "reject_auth", secretPresent });
+          return json(res, 401, { error: "unauthorized" });
+        }
         const ct = String(req.headers["content-type"] || "").toLowerCase();
         if (!ct.startsWith("application/json")) {
+          auditLog(files, { method: req.method, pathname: url.pathname, status: 415, result: "reject_content_type", secretPresent });
           return json(res, 415, { error: "content-type must be application/json" });
         }
         const raw = await readBody(req);
@@ -584,20 +675,29 @@ function serve(dir) {
         try {
           body = JSON.parse(raw || "{}");
         } catch {
-          return json(res, 400, { error: "send body must be JSON" });
+          auditLog(files, { method: req.method, pathname: url.pathname, status: 400, result: "reject_json", secretPresent });
+          return json(res, 400, { error: "Invalid JSON" });
         }
         if (!isObj(body) || !Array.isArray(body.actions) || body.actions.length === 0) {
+          auditLog(files, { method: req.method, pathname: url.pathname, status: 400, result: "reject_body", secretPresent });
           return json(res, 400, { error: "body must be a JSON object with a non-empty actions array" });
         }
         for (const a of body.actions) {
-          if (!isObj(a) || typeof a.type !== "string") return json(res, 400, { error: "each action needs a type" });
+          if (!isObj(a) || typeof a.type !== "string") {
+            auditLog(files, { method: req.method, pathname: url.pathname, status: 400, result: "reject_action", secretPresent });
+            return json(res, 400, { error: "each action needs a type" });
+          }
         }
         const event = appendSend(files, body.actions);
+        auditLog(files, { method: req.method, pathname: url.pathname, status: 200, result: "accept", secretPresent });
         return json(res, 200, { ok: true, seq: event.seq });
       }
       json(res, 404, { error: "not found" });
     } catch (err) {
-      json(res, err.status || 500, { error: err.message || "server error" });
+      const status = err && err.status === 413 ? 413 : 500;
+      const msg = status === 413 ? "body too large" : "server error";
+      auditLog(files, { method: req.method, pathname: rawPath, status, result: "error", secretPresent });
+      json(res, status, { error: msg });
     }
   });
 
@@ -619,6 +719,11 @@ function serve(dir) {
   server.listen(port, "127.0.0.1", () => {
     const addr = server.address();
     const live = typeof addr === "object" && addr ? addr.port : port;
+    allowedOrigins = new Set([
+      "http://127.0.0.1:" + live,
+      "http://localhost:" + live,
+      "http://[::1]:" + live,
+    ]);
     const url = "http://127.0.0.1:" + live + "/";
     writeJsonAtomic(files.server, { url, port: live, pid: process.pid });
     process.stdout.write(JSON.stringify({ type: "ready", url, session: files.root, pid: process.pid }) + "\n");
@@ -635,6 +740,7 @@ function cmdNew() {
   const files = sessionFiles(dir);
   writeJsonAtomic(files.state, blankState({ topic, intent: flag("intent") || "", doc: flag("doc") || "docs/design.md" }));
   fs.writeFileSync(files.events, "");
+  ensureSessionSecret(files);
   process.stdout.write(JSON.stringify({ session: files.root, id, topic }) + "\n");
 }
 
@@ -816,6 +922,14 @@ function cmdUrl() {
   process.stdout.write(info.url + "\n");
 }
 
+function cmdToken() {
+  const dir = flag("session");
+  if (!dir) die("token needs --session");
+  const files = sessionFiles(dir);
+  if (!fs.existsSync(files.state)) die("no session at " + files.root);
+  process.stdout.write(ensureSessionSecret(files) + "\n");
+}
+
 if (cmd === "new") cmdNew();
 else if (cmd === "serve") {
   const dir = flag("session");
@@ -827,6 +941,7 @@ else if (cmd === "pending") cmdPending();
 else if (cmd === "wait") cmdWait();
 else if (cmd === "list") cmdList();
 else if (cmd === "url") cmdUrl();
+else if (cmd === "token") cmdToken();
 else {
   die(`Usage:
   node skills/grill-with-ui/server.mjs new --topic T [--intent I] [--doc P]
@@ -836,5 +951,6 @@ else {
   node skills/grill-with-ui/server.mjs wait --session DIR [--timeout SEC]
   node skills/grill-with-ui/server.mjs pending --session DIR
   node skills/grill-with-ui/server.mjs list
-  node skills/grill-with-ui/server.mjs url --session DIR`);
+  node skills/grill-with-ui/server.mjs url --session DIR
+  node skills/grill-with-ui/server.mjs token --session DIR`);
 }

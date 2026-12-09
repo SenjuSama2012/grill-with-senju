@@ -948,6 +948,30 @@
     if (e.target.id === "reopen" && selected) { staged[selected] = { type: "reopen", q: selected }; sendError = ""; render(); }
   });
 
+  var tokenStorageKey = "grill_token:" + window.location.origin;
+  var authPrompted = false;
+
+  function getSessionToken() {
+    try { return sessionStorage.getItem(tokenStorageKey) || ""; } catch (e) { return ""; }
+  }
+
+  function requestSessionToken() {
+    if (authPrompted) return;
+    authPrompted = true;
+    var entered = window.prompt("Enter Grill session token (run: node skills/grill-with-ui/server.mjs token --session <dir>):");
+    if (entered && entered.trim()) {
+      try { sessionStorage.setItem(tokenStorageKey, entered.trim()); } catch (e) {}
+      authPrompted = false;
+    }
+  }
+
+  function authHeaders(extra) {
+    var h = extra ? Object.assign({}, extra) : {};
+    var tok = getSessionToken();
+    if (tok) h["x-grill-token"] = tok;
+    return h;
+  }
+
   $("send").onclick = async function () {
     if (inFlight) return;
     var sentKeys = Object.keys(staged);
@@ -960,9 +984,13 @@
     try {
       var res = await fetch("/send", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: authHeaders({ "content-type": "application/json" }),
         body: JSON.stringify({ actions: actions }),
       });
+      if (res.status === 401) {
+        requestSessionToken();
+        throw new Error("unauthorized — enter session token and retry");
+      }
       var body = await res.json();
       if (!res.ok || !body.ok) throw new Error(body.error || "send failed");
       actions.forEach(function (a) { if (a.q) sentPending[a.q] = true; });
@@ -979,7 +1007,11 @@
 
   async function poll() {
     try {
-      var res = await fetch("/state", { cache: "no-store" });
+      var res = await fetch("/state", { cache: "no-store", headers: authHeaders() });
+      if (res.status === 401) {
+        requestSessionToken();
+        throw new Error("401");
+      }
       if (!res.ok) throw new Error(String(res.status));
       var text = await res.text();
       lastOk = Date.now();
