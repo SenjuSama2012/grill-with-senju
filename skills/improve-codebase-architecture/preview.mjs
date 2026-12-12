@@ -47,6 +47,9 @@ if (rawPort !== null) {
 const rawTimeout = flag("timeout");
 let timeoutSec = 1800;
 if (rawTimeout !== null) {
+  if (rawTimeout.trim() === "") {
+    die("--timeout must be a finite number between 0 and " + MAX_TIMEOUT_SEC);
+  }
   timeoutSec = Number(rawTimeout);
   if (!Number.isFinite(timeoutSec) || timeoutSec < 0 || timeoutSec > MAX_TIMEOUT_SEC) {
     die("--timeout must be a finite number between 0 and " + MAX_TIMEOUT_SEC);
@@ -134,7 +137,11 @@ const server = http.createServer((req, res) => {
   try {
     pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
   } catch {
-    res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+    res.writeHead(400, {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
     res.end("Bad Request\n");
     return;
   }
@@ -161,15 +168,15 @@ const server = http.createServer((req, res) => {
   res.end(htmlBuffer);
 });
 
-let idleTimer = null;
+let shutdownTimer = null;
 let closing = false;
 
 function shutdown() {
   if (closing) return;
   closing = true;
-  if (idleTimer !== null) {
-    clearTimeout(idleTimer);
-    idleTimer = null;
+  if (shutdownTimer !== null) {
+    clearTimeout(shutdownTimer);
+    shutdownTimer = null;
   }
   if (typeof server.closeAllConnections === "function") {
     server.closeAllConnections();
@@ -199,6 +206,6 @@ server.listen(port, "127.0.0.1", () => {
     JSON.stringify({ type: "ready", url, file: resolvedPath, pid: process.pid }) + "\n"
   );
   if (timeoutSec > 0) {
-    idleTimer = setTimeout(shutdown, Math.round(timeoutSec * 1000));
+    shutdownTimer = setTimeout(shutdown, Math.round(timeoutSec * 1000));
   }
 });
