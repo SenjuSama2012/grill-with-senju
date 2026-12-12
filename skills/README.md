@@ -23,6 +23,7 @@ This directory combines pinned upstream skills from [mattpocock/skills](https://
 | `react-best-practices/` | React floor: core style guide, then one file from `react/rules/`. State-copying effects, click-handling effects, index keys on changing lists, and render-time keys are a hard no-go. |
 | `ui-ux-standards/` | Stack-agnostic UI/UX rubric for Touchpoint 1 UI Surface Contracts and single-pass `code-review` Standards checks (Hard Failures vs. Non-Blocking Polish). |
 | `security-standards/` | Stack-agnostic security, privacy, AI-agent/MCP, supply-chain, and hardening rubric loaded across Touchpoint 1, Goldfish Hostile audits, implementation, and `code-review`. |
+| `desktop-os-nuances/` | Opt-in desktop OS hardening & runtime nuances for Tauri, Electron, WebKitGTK, Wayland, Windows WebView2, NVIDIA DMA-BUF, and OS file watchers. |
 | `public-release/` | Stack-agnostic playbook for pre-open-source sanitization, two-clone clean-history GitHub publishing, release hardening, and leak incident response. |
 
 ## Vendored Matt Pocock Skills (v1.3.2)

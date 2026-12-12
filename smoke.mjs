@@ -4,7 +4,7 @@
 // POST /send, pending, wait (wake + timeout 124 + server_gone exit 2),
 // list, stop, url live/dead PID check, and GRILL_AGENT_CMD stdout isolation.
 
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -664,7 +664,170 @@ async function runSuite() {
   r = runLeak(["--full-tree", "--check-identity"]);
   if (r.status !== 0) fail("github noreply email should pass --check-identity: " + r.stderr);
 
-  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check)\n");
+  // --- #164: server.mjs token --copy ---
+  const copyDir = JSON.parse(
+    execFileSync(node, [SERVER, "new", "--topic", "token copy test"], {
+      env: baseEnv,
+      encoding: "utf8",
+    })
+  ).session;
+  const copySecret = execFileSync(node, [SERVER, "token", "--session", copyDir], {
+    env: baseEnv,
+    encoding: "utf8",
+  }).trim();
+  const capturedPath = path.join(tmpHome, "clip-captured.txt");
+  const clipHelper = path.join(tmpHome, "clip-capture.mjs");
+  fs.writeFileSync(
+    clipHelper,
+    `#!${node}\nimport fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(capturedPath)}, fs.readFileSync(0, "utf8"));\n`,
+    { mode: 0o755 }
+  );
+  const copyOk = spawnSync(node, [SERVER, "token", "--session", copyDir, "--copy"], {
+    env: { ...baseEnv, GRILL_CLIPBOARD_CMD: clipHelper },
+    encoding: "utf8",
+  });
+  if (copyOk.status !== 0) fail("token --copy failed: " + copyOk.stderr);
+  if (!copyOk.stdout.includes("Session key copied to your clipboard")) {
+    fail("token --copy missing confirmation message: " + copyOk.stdout);
+  }
+  if (copyOk.stdout.includes(copySecret) || copyOk.stderr.includes(copySecret)) {
+    fail("token --copy leaked secret to stdout/stderr");
+  }
+  if (copyOk.stderr !== "") fail("token --copy unexpected stderr: " + copyOk.stderr);
+  if (fs.readFileSync(capturedPath, "utf8") !== copySecret) {
+    fail("token --copy clipboard payload mismatch");
+  }
+  const copyEmptyEnv = spawnSync(node, [SERVER, "token", "--session", copyDir, "--copy"], {
+    env: { ...baseEnv, GRILL_CLIPBOARD_CMD: "" },
+    encoding: "utf8",
+  });
+  if (copyEmptyEnv.status !== 1 || !copyEmptyEnv.stderr.includes("invalid GRILL_CLIPBOARD_CMD") || copyEmptyEnv.stderr.includes(copySecret)) {
+    fail("token --copy empty GRILL_CLIPBOARD_CMD must fail closed without leaking secret: " + copyEmptyEnv.stderr);
+  }
+  const copyMissingBin = spawnSync(node, [SERVER, "token", "--session", copyDir, "--copy"], {
+    env: { ...baseEnv, GRILL_CLIPBOARD_CMD: path.join(tmpHome, "no-such-clipboard-bin") },
+    encoding: "utf8",
+  });
+  if (copyMissingBin.status !== 1 || !copyMissingBin.stderr.includes("spawn error: ENOENT") || copyMissingBin.stderr.includes(copySecret)) {
+    fail("token --copy missing GRILL_CLIPBOARD_CMD must fail with ENOENT without leaking secret: " + copyMissingBin.stderr);
+  }
+
+  // --- #171: improve-codebase-architecture/preview.mjs ---
+  const PREVIEW = path.join(HERE, "skills", "improve-codebase-architecture", "preview.mjs");
+  const sampleHtml = "<!doctype html><html><body><h1>Arch Preview</h1></body></html>\n";
+  const previewFile = path.join(tmpHome, "arch-report.html");
+  const previewTxt = path.join(tmpHome, "arch-report.txt");
+  const previewLink = path.join(tmpHome, "arch-link.html");
+  fs.writeFileSync(previewFile, sampleHtml);
+  fs.writeFileSync(previewTxt, "not html");
+  fs.symlinkSync(previewFile, previewLink);
+
+  const badExt = spawnSync(node, [PREVIEW, "--file", previewTxt], { env: baseEnv, encoding: "utf8" });
+  if (badExt.status !== 1) fail("preview.mjs should reject non-.html file");
+  const badSym = spawnSync(node, [PREVIEW, "--file", previewLink], { env: baseEnv, encoding: "utf8" });
+  if (badSym.status !== 1) fail("preview.mjs should reject symlinked --file");
+
+  const prevProc = track(spawn(node, [PREVIEW, "--file", previewFile, "--timeout", "30"], {
+    env: baseEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+  }));
+  let prevOut = "";
+  let prevUrl = null;
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("smoke: preview.mjs ready timeout")), 5000);
+    prevProc.stdout.on("data", (chunk) => {
+      prevOut += chunk.toString("utf8");
+      const u = readyUrl(prevOut);
+      if (u) {
+        prevUrl = u;
+        clearTimeout(t);
+        resolve();
+      }
+    });
+    prevProc.on("exit", (code) => {
+      if (!prevUrl) {
+        clearTimeout(t);
+        reject(new Error("smoke: preview.mjs exited early with code " + code));
+      }
+    });
+  });
+  const prevParsed = new URL(prevUrl);
+  if (prevParsed.hostname !== "127.0.0.1") fail("preview.mjs must bind 127.0.0.1, got " + prevUrl);
+
+  const prevGet = await fetch(prevUrl);
+  if (prevGet.status !== 200) fail("preview.mjs GET / expected 200, got " + prevGet.status);
+  if (await prevGet.text() !== sampleHtml) fail("preview.mjs GET / body mismatch");
+  if (prevGet.headers.get("x-content-type-options") !== "nosniff") fail("preview.mjs missing nosniff");
+  if (prevGet.headers.get("cache-control") !== "no-store") fail("preview.mjs missing no-store");
+  if (prevGet.headers.get("x-frame-options") !== "DENY") fail("preview.mjs missing X-Frame-Options: DENY");
+  if (!(prevGet.headers.get("content-security-policy") || "").includes("frame-ancestors 'none'")) {
+    fail("preview.mjs missing frame-ancestors 'none' CSP");
+  }
+  if (prevGet.headers.get("referrer-policy") !== "no-referrer") fail("preview.mjs missing Referrer-Policy: no-referrer");
+
+  const spoofStatus = await new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: Number(prevParsed.port),
+        path: "/",
+        method: "GET",
+        headers: { Host: "evil.example:1234" },
+      },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }
+    );
+    req.on("error", reject);
+    req.end();
+  });
+  if (spoofStatus !== 403) fail("preview.mjs spoofed Host expected 403, got " + spoofStatus);
+
+  const prev404 = await fetch(prevUrl + "other");
+  if (prev404.status !== 404) fail("preview.mjs GET /other expected 404, got " + prev404.status);
+  const prevPost = await fetch(prevUrl, { method: "POST" });
+  if (prevPost.status !== 405) fail("preview.mjs POST / expected 405, got " + prevPost.status);
+  const prevHead = await fetch(prevUrl, { method: "HEAD" });
+  if (prevHead.status !== 405) fail("preview.mjs HEAD / expected 405, got " + prevHead.status);
+
+  const prevExitCode = await new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      prevProc.kill("SIGKILL");
+      reject(new Error("smoke: preview.mjs did not shut down cleanly on SIGTERM"));
+    }, 1500);
+    prevProc.once("exit", (code) => {
+      clearTimeout(t);
+      resolve(code);
+    });
+    prevProc.kill("SIGTERM");
+  });
+  if (prevExitCode !== 0) fail("preview.mjs SIGTERM expected exit 0, got " + prevExitCode);
+
+  // --- #189: desktop-os-nuances skill & isolated install-senju.sh --into ---
+  const desktopSkill = path.join(HERE, "skills", "desktop-os-nuances", "SKILL.md");
+  if (!fs.existsSync(desktopSkill)) fail("missing skills/desktop-os-nuances/SKILL.md");
+  const desktopBody = fs.readFileSync(desktopSkill, "utf8");
+  if (!/^---[\s\S]*?^name:\s*desktop-os-nuances\s*$/m.test(desktopBody)) {
+    fail("desktop-os-nuances/SKILL.md missing valid frontmatter name");
+  }
+  const installTarget = path.join(tmpHome, "install-target");
+  fs.mkdirSync(installTarget, { recursive: true });
+  const installEnv = { ...baseEnv, HOME: tmpHome, SENJU_SKIP_SMOKE: "1" };
+  delete installEnv.FORGEJO_URL;
+  const installRes = spawnSync(
+    path.join(HERE, "install-senju.sh"),
+    ["--into", installTarget],
+    { env: installEnv, encoding: "utf8" }
+  );
+  if (installRes.status !== 0) {
+    fail("install-senju.sh --into failed: " + installRes.stdout + "\n" + installRes.stderr);
+  }
+  if (!fs.existsSync(path.join(installTarget, "skills", "desktop-os-nuances", "SKILL.md"))) {
+    fail("install-senju.sh --into did not copy skills/desktop-os-nuances/SKILL.md");
+  }
+
+  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, arch-preview, desktop-os-nuances)\n");
 }
 
 let exitCode = 0;

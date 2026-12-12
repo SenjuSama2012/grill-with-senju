@@ -33,3 +33,11 @@ The zero-dependency automated scanner (`scripts/pre-push-leak-check.mjs`) run be
 ## Clean-History Snapshot
 A sanitized working tree exported via `git archive` into a separate public repository clone so private development commit history is never mirrored to a public remote.
 - **Avoid:** force-pushing private history, dual-pushing dev clone
+
+## Goal Handoff
+The post-Goldfish summary of approved specs and vertical slices paired with a ready-to-paste `/goal` prompt and a 3-way user choice (All `/goal`, Scoped `/goal`, or Interactive).
+- **Avoid:** auto-run prompt, blind handoff
+
+## Scoped /goal Fence
+An explicit `Out of Scope` section injected into a narrowed `/goal` prompt when the user selects a subset of specs or slices, preventing an autonomous agent from drifting into deferred work.
+- **Avoid:** partial prompt, soft scope
