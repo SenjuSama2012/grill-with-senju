@@ -41,3 +41,19 @@ The post-Goldfish summary of approved specs and vertical slices paired with a re
 ## Scoped /goal Fence
 An explicit `Out of Scope` section injected into a narrowed `/goal` prompt when the user selects a subset of specs or slices, preventing an autonomous agent from drifting into deferred work.
 - **Avoid:** partial prompt, soft scope
+
+## Art Direction Contract
+A project's locked aesthetic stance, typography pairing, palette and materiality tokens, signature Design Spell, and explicit visual anti-patterns captured in a repo-root `DESIGN.md` and referenced by the UI Surface Contract.
+- **Avoid:** theme preset, vibe prompt
+
+## OKF Design Bundle
+An optional, user-owned external Open Knowledge Format v0.3 directory (resolved via `SENJU_DESIGN_WIKI` or untracked user config, never hardcoded in git) exposing `index.md`, `log.md`, `presets/`, `recipes/`, `teardowns/`, and `postmortems/` for progressive-disclosure reuse across repositories.
+- **Avoid:** embedded wiki, hardcoded vault path
+
+## Design Spell
+One intentional, signature tactile or visual micro-detail (such as a mechanical press detent, origin-aware spring drawer, or subtle paper grain texture) chosen during Touchpoint 1 so an application feels bespoke without clutter.
+- **Avoid:** random animation, eyecandy bloat
+
+## Deterministic UI Slop Gate
+A zero-dependency local scanner (`scripts/ui-slop-check.mjs`) that checks staged, diffed, or full-tree UI files for unambiguous mechanical Hard No-Go violations at zero LLM token cost, failing closed on confirmed breaches while emitting non-blocking warnings for softer heuristics.
+- **Avoid:** LLM style police, regex sanitizer
