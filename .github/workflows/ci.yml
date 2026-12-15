@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Leak Check & Smoke Tests
+    name: Leak Check, Smoke & Install Check
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -34,3 +34,6 @@ jobs:
 
       - name: Run smoke test suite
         run: node smoke.mjs
+
+      - name: Run install check
+        run: ./install-senju.sh check
