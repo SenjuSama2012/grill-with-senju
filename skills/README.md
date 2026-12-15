@@ -28,6 +28,8 @@ This directory combines pinned upstream skills from [mattpocock/skills](https://
 | `security-standards/` | Stack-agnostic security, privacy, AI-agent/MCP, supply-chain, and hardening rubric loaded across Touchpoint 1, Goldfish Hostile audits, implementation, and `code-review`. |
 | `desktop-os-nuances/` | Opt-in desktop OS hardening & runtime nuances for Tauri, Electron, WebKitGTK, Wayland, Windows WebView2, NVIDIA DMA-BUF, and OS file watchers. |
 | `public-release/` | Stack-agnostic playbook for pre-open-source sanitization, two-clone clean-history GitHub publishing, release hardening, and leak incident response. |
+| `research-pack/` | Publishes the external research-pack directory schema (`{date}-{slug}/round-N`) without committing filled packs into product repos. |
+| `retro/` | Post-merge retrospective: asks three scar questions and files reusable lessons as `lesson` issues (or `## Deferred Follow-Ups` if offline). |
 
 ## Vendored Matt Pocock Skills (v1.3.2)
 
