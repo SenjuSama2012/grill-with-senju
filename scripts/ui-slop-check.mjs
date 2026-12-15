@@ -674,8 +674,7 @@ function maskMarkupAndExtractStyles(src) {
         const rest = src.slice(contentStart);
         const closeMatch = /<\/style\s*>/i.exec(rest);
         const contentEnd = closeMatch ? contentStart + closeMatch.index : n;
-        const isScss = /\blang\s*=\s*["']s[ca]ss["']/i.test(tag);
-        const maskedInner = maskCssComments(src.slice(contentStart, contentEnd), isScss);
+        const maskedInner = maskCssComments(src.slice(contentStart, contentEnd), false);
         out.push(maskedInner);
         styleBlocks.push({ text: maskedInner, offset: contentStart });
         if (closeMatch) {
@@ -733,11 +732,11 @@ function lineNumberAt(lineStarts, offset) {
   return hi + 1;
 }
 
-function scanBalancedBraces(text, openBraceIdx, maxLen) {
-  const limit = Math.min(text.length, openBraceIdx + maxLen);
+function scanBalanced(text, openIdx, openCh, closeCh, maxLen) {
+  const limit = Math.min(text.length, openIdx + maxLen);
   let depth = 0;
   let quote = null;
-  for (let i = openBraceIdx; i < limit; i++) {
+  for (let i = openIdx; i < limit; i++) {
     const ch = text[i];
     if (quote) {
       if (ch === "\\" && i + 1 < limit) {
@@ -751,8 +750,8 @@ function scanBalancedBraces(text, openBraceIdx, maxLen) {
       quote = ch;
       continue;
     }
-    if (ch === "{") depth++;
-    else if (ch === "}") {
+    if (ch === openCh) depth++;
+    else if (ch === closeCh) {
       depth--;
       if (depth === 0) return i;
     }
@@ -760,31 +759,12 @@ function scanBalancedBraces(text, openBraceIdx, maxLen) {
   return -1;
 }
 
+function scanBalancedBraces(text, openBraceIdx, maxLen) {
+  return scanBalanced(text, openBraceIdx, "{", "}", maxLen);
+}
+
 function scanBalancedParens(text, openParenIdx, maxLen) {
-  const limit = Math.min(text.length, openParenIdx + maxLen);
-  let depth = 0;
-  let quote = null;
-  for (let i = openParenIdx; i < limit; i++) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === "\\" && i + 1 < limit) {
-        i++;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      quote = ch;
-      continue;
-    }
-    if (ch === "(") depth++;
-    else if (ch === ")") {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  return -1;
+  return scanBalanced(text, openParenIdx, "(", ")", maxLen);
 }
 
 function scanBalancedOpeningTag(text, ltIdx, maxLen) {
@@ -1025,21 +1005,17 @@ function scanFile(rel, rawContent, { allowExternalFonts, hasDesignMd }, hardViol
     }
 
     // HTML inline quote-matched onpaste="..." / onpaste='...'
-    const htmlPasteDbl = /\bonpaste\s*=\s*"[^"]{0,512}(?:preventDefault|\breturn\s+false\b)[^"]{0,512}"/gi;
-    for (const m of masked.matchAll(htmlPasteDbl)) {
-      addHard(
-        "paste-blocking",
-        m.index,
-        "Do not block paste in inline onpaste handlers (breaks password managers and WCAG 2.2 3.3.8)."
-      );
-    }
-    const htmlPasteSgl = /\bonpaste\s*=\s*'[^']{0,512}(?:preventDefault|\breturn\s+false\b)[^']{0,512}'/gi;
-    for (const m of masked.matchAll(htmlPasteSgl)) {
-      addHard(
-        "paste-blocking",
-        m.index,
-        "Do not block paste in inline onpaste handlers (breaks password managers and WCAG 2.2 3.3.8)."
-      );
+    for (const htmlPasteRe of [
+      /\bonpaste\s*=\s*"[^"]{0,512}(?:preventDefault|\breturn\s+false\b)[^"]{0,512}"/gi,
+      /\bonpaste\s*=\s*'[^']{0,512}(?:preventDefault|\breturn\s+false\b)[^']{0,512}'/gi,
+    ]) {
+      for (const m of masked.matchAll(htmlPasteRe)) {
+        addHard(
+          "paste-blocking",
+          m.index,
+          "Do not block paste in inline onpaste handlers (breaks password managers and WCAG 2.2 3.3.8)."
+        );
+      }
     }
 
     // Vue @paste.prevent / v-on:paste.stop.prevent
@@ -1224,9 +1200,10 @@ function scanFile(rel, rawContent, { allowExternalFonts, hasDesignMd }, hardViol
     if (!baseLower.includes("token") && !baseLower.includes("theme")) {
       for (let idx = 0; idx < lines.length; idx++) {
         const line = lines[idx];
-        if (/^\s*--[A-Za-z0-9_-]+\s*:/.test(line)) continue;
         const bwRe = /#(?:000000|ffffff)(?![0-9a-fA-F])/gi;
         for (const m of line.matchAll(bwRe)) {
+          const before = line.slice(0, m.index);
+          if (/--[A-Za-z0-9_-]+\s*:[^;{}]*$/.test(before)) continue;
           addWarn(
             "hardcoded-pure-bw",
             lineStarts[idx] + m.index,

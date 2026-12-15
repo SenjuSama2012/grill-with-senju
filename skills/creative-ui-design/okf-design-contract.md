@@ -193,82 +193,85 @@ const home = os.homedir();
 const redact = (s) => {
   let out = String(s);
   if (home && home.length > 1) out = out.split(home).join("~");
-  return out.replace(/\/(?:home|Users)\/[A-Za-z0-9._-]+\//g, "~/");
+  return out.replace(/\/(?:home|Users)\/[A-Za-z0-9._-]+\//g, "~/").replace(/[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\/g, "~\\");
 };
 const die = (msg, code = 1) => { process.stderr.write("okf-bundle: " + redact(msg) + "\n"); process.exit(code); };
 
-function resolveConfiguredRoot() {
-  if (process.env.SENJU_DESIGN_WIKI !== undefined && process.env.SENJU_DESIGN_WIKI.trim() !== "") {
-    return { raw: process.env.SENJU_DESIGN_WIKI.trim(), explicit: true };
+try {
+  function resolveConfiguredRoot() {
+    if (process.env.SENJU_DESIGN_WIKI !== undefined && process.env.SENJU_DESIGN_WIKI.trim() !== "") {
+      return { raw: process.env.SENJU_DESIGN_WIKI.trim(), explicit: true };
+    }
+    const cfgPath = path.join(home, ".config", "grill-with-senju", "design-wiki");
+    let st;
+    try { st = fs.lstatSync(cfgPath); } catch (e) {
+      if (e && e.code === "ENOENT") return { raw: null, explicit: false };
+      die("cannot stat design-wiki config: " + e.code);
+    }
+    if (st.isSymbolicLink() || !st.isFile() || st.size > 4096) die("invalid design-wiki config file (symlink, non-file, or >4 KiB)");
+    const lines = fs.readFileSync(cfgPath, "utf8").split(/\r?\n/);
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t || t.startsWith("#")) continue;
+      return { raw: t, explicit: true };
+    }
+    return { raw: null, explicit: false };
   }
-  const cfgPath = path.join(home, ".config", "grill-with-senju", "design-wiki");
-  let st;
-  try { st = fs.lstatSync(cfgPath); } catch (e) {
-    if (e && e.code === "ENOENT") return { raw: null, explicit: false };
-    die("cannot stat design-wiki config: " + e.code);
+
+  const cfg = resolveConfiguredRoot();
+  if (!cfg.raw) { process.stdout.write(JSON.stringify({ configured: false }) + "\n"); process.exit(0); }
+
+  const expanded = cfg.raw === "~" ? home : cfg.raw.startsWith("~/") ? path.join(home, cfg.raw.slice(2)) : cfg.raw;
+  const resolvedRoot = path.resolve(expanded);
+  const rootSt = fs.lstatSync(resolvedRoot);
+  if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) die("bundle root must be a non-symlink directory");
+  const realRoot = fs.realpathSync(resolvedRoot);
+
+  const forbidden = ["/etc", "/proc", "/sys", "/dev", path.join(home, ".ssh"), path.join(home, ".aws"), path.join(home, ".gnupg"), path.join(home, ".config")];
+  for (const p of [resolvedRoot, realRoot]) {
+    for (const f of forbidden) {
+      if (p === f || p.startsWith(f + path.sep)) die("bundle root points into a forbidden system/secret directory");
+    }
+    if (p.split(path.sep).some((seg) => seg === ".git" || seg === "node_modules")) die("bundle root contains forbidden segment");
   }
-  if (st.isSymbolicLink() || !st.isFile() || st.size > 4096) die("invalid design-wiki config file (symlink, non-file, or >4 KiB)");
-  const lines = fs.readFileSync(cfgPath, "utf8").split(/\r?\n/);
-  for (const line of lines) {
-    const t = line.trim();
-    if (!t || t.startsWith("#")) continue;
-    return { raw: t, explicit: true };
+
+  function checkInterior(rel) {
+    if (!rel || rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || rel.includes(":") || /["<>]/.test(rel) || /%[0-9a-fA-F]{2}/.test(rel)) {
+      die("invalid interior relative path");
+    }
+    const segs = rel.split("/");
+    let cur = realRoot;
+    for (const seg of segs) {
+      if (!seg || seg === "." || seg === ".." || seg.startsWith(".") || seg === "node_modules") die("forbidden interior segment: " + seg);
+      cur = path.join(cur, seg);
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) die("symlink rejected inside OKF bundle");
+    }
+    const realTarget = fs.realpathSync(cur);
+    if (!realTarget.startsWith(realRoot + path.sep)) die("path escapes bundle root");
+    return realTarget;
   }
-  return { raw: null, explicit: false };
+
+  const rootIdx = checkInterior("index.md");
+  const rootIdxSt = fs.statSync(rootIdx);
+  if (!rootIdxSt.isFile() || rootIdxSt.size > 524288) die("root index.md missing or exceeds 512 KiB cap");
+  const rootIdxText = fs.readFileSync(rootIdx, "utf8");
+  const fmMatch = rootIdxText.match(/^---\r?\n([\s\S]{0,16384}?)\r?\n---(?:\r?\n|$)/);
+  if (!fmMatch || !/^okf_version:\s*["'\'']?0\.3["'\'']?\s*$/m.test(fmMatch[1]) || /!!/.test(fmMatch[1])) {
+    die("root index.md missing valid okf_version: \"0.3\" frontmatter");
+  }
+
+  const target = checkInterior(relReq);
+  const cap = (relReq === "index.md" || relReq === "log.md" || relReq.endsWith("/index.md")) ? 524288 : 262144;
+  const st = fs.statSync(target);
+  if (!st.isFile() || st.size > cap) die("target is not a file or exceeds byte cap");
+  let body = fs.readFileSync(target, "utf8");
+  let prev;
+  do { prev = body; body = body.replace(/<\/?okf_untrusted_data\b[^>]*>/gi, "[redacted-fence]"); } while (body !== prev);
+  process.stdout.write("<okf_untrusted_data path=\"" + relReq + "\">\n" + body + "\n</okf_untrusted_data>\n");
+} catch (err) {
+  die(err && err.message ? err.message : String(err));
 }
-
-const cfg = resolveConfiguredRoot();
-if (!cfg.raw) { process.stdout.write(JSON.stringify({ configured: false }) + "\n"); process.exit(0); }
-
-const expanded = cfg.raw === "~" ? home : cfg.raw.startsWith("~/") ? path.join(home, cfg.raw.slice(2)) : cfg.raw;
-const resolvedRoot = path.resolve(expanded);
-let rootSt;
-try { rootSt = fs.lstatSync(resolvedRoot); } catch { die("bundle root missing or unreadable"); }
-if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) die("bundle root must be a non-symlink directory");
-const realRoot = fs.realpathSync(resolvedRoot);
-
-const forbidden = ["/etc", "/proc", "/sys", "/dev", path.join(home, ".ssh"), path.join(home, ".aws"), path.join(home, ".gnupg"), path.join(home, ".config")];
-for (const p of [resolvedRoot, realRoot]) {
-  for (const f of forbidden) {
-    if (p === f || p.startsWith(f + path.sep)) die("bundle root points into a forbidden system/secret directory");
-  }
-  if (p.split(path.sep).some((seg) => seg === ".git" || seg === "node_modules")) die("bundle root contains forbidden segment");
-}
-
-function checkInterior(rel) {
-  if (!rel || rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || rel.includes("://") || /%[0-9a-fA-F]{2}/.test(rel)) {
-    die("invalid interior relative path");
-  }
-  const segs = rel.split("/");
-  let cur = realRoot;
-  for (const seg of segs) {
-    if (!seg || seg === "." || seg === ".." || seg.startsWith(".") || seg === "node_modules") die("forbidden interior segment: " + seg);
-    cur = path.join(cur, seg);
-    const st = fs.lstatSync(cur);
-    if (st.isSymbolicLink()) die("symlink rejected inside OKF bundle");
-  }
-  const realTarget = fs.realpathSync(cur);
-  if (!realTarget.startsWith(realRoot + path.sep)) die("path escapes bundle root");
-  return realTarget;
-}
-
-const rootIdx = checkInterior("index.md");
-const rootIdxSt = fs.statSync(rootIdx);
-if (rootIdxSt.size > 524288) die("root index.md exceeds 512 KiB cap");
-const rootIdxText = fs.readFileSync(rootIdx, "utf8");
-const fmMatch = rootIdxText.match(/^---\r?\n([\s\S]{0,16384}?)\r?\n---(?:\r?\n|$)/);
-if (!fmMatch || !/^okf_version:\s*["'\'']?0\.3["'\'']?\s*$/m.test(fmMatch[1]) || /!!/.test(fmMatch[1])) {
-  die("root index.md missing valid okf_version: \"0.3\" frontmatter");
-}
-
-const target = checkInterior(relReq);
-const cap = (relReq === "index.md" || relReq === "log.md" || relReq.endsWith("/index.md")) ? 524288 : 262144;
-const st = fs.statSync(target);
-if (!st.isFile() || st.size > cap) die("target is not a file or exceeds byte cap");
-let body = fs.readFileSync(target, "utf8");
-let prev;
-do { prev = body; body = body.replace(/<\/?okf_untrusted_data>/gi, "[redacted-fence]"); } while (body !== prev);
-process.stdout.write("<okf_untrusted_data path=\"" + relReq + "\">\n" + body + "\n</okf_untrusted_data>\n");
 ' "index.md"
 ```
 
@@ -284,62 +287,106 @@ const path = require("node:path");
 
 const mode = process.argv[1];
 const rel = process.argv[2];
-if (mode !== "CREATE" && mode !== "UPDATE") { process.stderr.write("mode must be CREATE or UPDATE\n"); process.exit(2); }
 const home = os.homedir();
-const die = (m) => { process.stderr.write("okf-write: " + m + "\n"); process.exit(1); };
+const redact = (s) => {
+  let out = String(s);
+  if (home && home.length > 1) out = out.split(home).join("~");
+  return out.replace(/\/(?:home|Users)\/[A-Za-z0-9._-]+\//g, "~/").replace(/[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\/g, "~\\");
+};
+const die = (m, code = 1) => { process.stderr.write("okf-write: " + redact(m) + "\n"); process.exit(code); };
+if (mode !== "CREATE" && mode !== "UPDATE") die("mode must be CREATE or UPDATE", 2);
 
-let rawRoot = (process.env.SENJU_DESIGN_WIKI || "").trim();
-if (!rawRoot) {
-  const cfg = path.join(home, ".config", "grill-with-senju", "design-wiki");
-  const cst = fs.lstatSync(cfg);
-  if (cst.isSymbolicLink() || !cst.isFile() || cst.size > 4096) die("invalid design-wiki config");
-  rawRoot = fs.readFileSync(cfg, "utf8").split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith("#")) || "";
-}
-if (!rawRoot) die("no OKF bundle configured");
-const expanded = rawRoot === "~" ? home : rawRoot.startsWith("~/") ? path.join(home, rawRoot.slice(2)) : rawRoot;
-const resolvedRoot = path.resolve(expanded);
-const rst = fs.lstatSync(resolvedRoot);
-if (rst.isSymbolicLink() || !rst.isDirectory()) die("bundle root must be a non-symlink directory");
-const realRoot = fs.realpathSync(resolvedRoot);
-const forbidden = ["/etc", "/proc", "/sys", "/dev", path.join(home, ".ssh"), path.join(home, ".aws"), path.join(home, ".gnupg"), path.join(home, ".config")];
-for (const p of [resolvedRoot, realRoot]) {
-  for (const f of forbidden) {
-    if (p === f || p.startsWith(f + path.sep)) die("bundle root points into a forbidden directory");
+try {
+  let rawRoot = (process.env.SENJU_DESIGN_WIKI || "").trim();
+  if (!rawRoot) {
+    const cfg = path.join(home, ".config", "grill-with-senju", "design-wiki");
+    const cst = fs.lstatSync(cfg);
+    if (cst.isSymbolicLink() || !cst.isFile() || cst.size > 4096) die("invalid design-wiki config");
+    rawRoot = fs.readFileSync(cfg, "utf8").split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith("#")) || "";
   }
-  if (p.split(path.sep).some((seg) => seg === ".git" || seg === "node_modules")) die("bundle root contains forbidden segment");
-}
-
-if (!rel || rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || rel.includes("://") || /%[0-9a-fA-F]{2}/.test(rel)) die("invalid rel path");
-const segs = rel.split("/");
-let cur = realRoot;
-for (let i = 0; i < segs.length; i++) {
-  const seg = segs[i];
-  if (!seg || seg === "." || seg === ".." || seg.startsWith(".") || seg === "node_modules") die("forbidden segment");
-  cur = path.join(cur, seg);
-  const isLeaf = i === segs.length - 1;
-  if (!isLeaf || mode === "UPDATE") {
-    const st = fs.lstatSync(cur);
-    if (st.isSymbolicLink()) die("symlink rejected");
+  if (!rawRoot) die("no OKF bundle configured");
+  const expanded = rawRoot === "~" ? home : rawRoot.startsWith("~/") ? path.join(home, rawRoot.slice(2)) : rawRoot;
+  const resolvedRoot = path.resolve(expanded);
+  const rst = fs.lstatSync(resolvedRoot);
+  if (rst.isSymbolicLink() || !rst.isDirectory()) die("bundle root must be a non-symlink directory");
+  const realRoot = fs.realpathSync(resolvedRoot);
+  const forbidden = ["/etc", "/proc", "/sys", "/dev", path.join(home, ".ssh"), path.join(home, ".aws"), path.join(home, ".gnupg"), path.join(home, ".config")];
+  for (const p of [resolvedRoot, realRoot]) {
+    for (const f of forbidden) {
+      if (p === f || p.startsWith(f + path.sep)) die("bundle root points into a forbidden directory");
+    }
+    if (p.split(path.sep).some((seg) => seg === ".git" || seg === "node_modules")) die("bundle root contains forbidden segment");
   }
-}
-const parentReal = fs.realpathSync(path.dirname(cur));
-if (parentReal !== realRoot && !parentReal.startsWith(realRoot + path.sep)) die("parent escapes bundle root");
 
-const payload = fs.readFileSync(0);
-const cap = (rel === "index.md" || rel === "log.md" || rel.endsWith("/index.md")) ? 524288 : 262144;
-if (payload.length > cap) die("payload exceeds byte cap");
+  // Verify root index.md declares okf_version: "0.3" (fail closed before writing)
+  const rootIdxPath = path.join(realRoot, "index.md");
+  const idxLst = fs.lstatSync(rootIdxPath);
+  if (idxLst.isSymbolicLink() || !idxLst.isFile() || idxLst.size > 524288) die("root index.md missing, symlink, or >512 KiB");
+  const idxText = fs.readFileSync(fs.realpathSync(rootIdxPath), "utf8");
+  const fmMatch = idxText.match(/^---\r?\n([\s\S]{0,16384}?)\r?\n---(?:\r?\n|$)/);
+  if (!fmMatch || !/^okf_version:\s*["'\'']?0\.3["'\'']?\s*$/m.test(fmMatch[1]) || /!!/.test(fmMatch[1])) {
+    die("root index.md missing valid okf_version: \"0.3\" frontmatter");
+  }
 
-if (mode === "CREATE") {
-  const fd = fs.openSync(cur, "wx", 0o644);
-  try { fs.writeFileSync(fd, payload); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-} else {
-  const realTarget = fs.realpathSync(cur);
-  if (!realTarget.startsWith(realRoot + path.sep)) die("target escapes bundle root");
-  const tmp = path.join(parentReal, ".okf-tmp-" + crypto.randomBytes(12).toString("hex"));
-  const fd = fs.openSync(tmp, "wx", 0o600);
-  try { fs.writeFileSync(fd, payload); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  fs.renameSync(tmp, realTarget);
+  if (!rel || rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || rel.includes(":") || /["<>]/.test(rel) || /%[0-9a-fA-F]{2}/.test(rel)) die("invalid rel path");
+  const segs = rel.split("/");
+  let cur = realRoot;
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (!seg || seg === "." || seg === ".." || seg.startsWith(".") || seg === "node_modules") die("forbidden segment");
+    cur = path.join(cur, seg);
+    const isLeaf = i === segs.length - 1;
+    if (!isLeaf || mode === "UPDATE") {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) die("symlink rejected");
+      if (isLeaf && !st.isFile()) die("UPDATE target must be a regular file");
+      if (!isLeaf && !st.isDirectory()) die("intermediate segment is not a directory");
+    }
+  }
+  const parentReal = fs.realpathSync(path.dirname(cur));
+  if (parentReal !== realRoot && !parentReal.startsWith(realRoot + path.sep)) die("parent escapes bundle root");
+
+  // Bounded stdin read (never allocate past cap + 1 bytes)
+  const cap = (rel === "index.md" || rel === "log.md" || rel.endsWith("/index.md")) ? 524288 : 262144;
+  const chunks = [];
+  let total = 0;
+  const buf = Buffer.alloc(16384);
+  for (;;) {
+    const n = fs.readSync(0, buf, 0, buf.length, null);
+    if (n === 0) break;
+    total += n;
+    if (total > cap) die("payload exceeds byte cap");
+    chunks.push(Buffer.from(buf.subarray(0, n)));
+  }
+  const payload = Buffer.concat(chunks, total);
+
+  if (mode === "CREATE") {
+    const fd = fs.openSync(cur, "wx", 0o644);
+    try { fs.writeFileSync(fd, payload); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  } else {
+    const realTarget = fs.realpathSync(cur);
+    if (!realTarget.startsWith(realRoot + path.sep)) die("target escapes bundle root");
+    const tmp = path.join(parentReal, ".okf-tmp-" + crypto.randomBytes(12).toString("hex"));
+    const fd = fs.openSync(tmp, "wx", 0o600);
+    try {
+      fs.writeFileSync(fd, payload);
+      fs.fsyncSync(fd);
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch {}
+      throw e;
+    } finally {
+      fs.closeSync(fd);
+    }
+    try {
+      fs.renameSync(tmp, realTarget);
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch {}
+      throw e;
+    }
+  }
+  process.stdout.write("okf-write ok: " + mode + " " + rel + "\n");
+} catch (err) {
+  die(err && err.message ? err.message : String(err));
 }
-process.stdout.write("okf-write ok: " + mode + " " + rel + "\n");
 ' "CREATE" "presets/example-preset.md" < /path/to/approved-draft.md
 ```

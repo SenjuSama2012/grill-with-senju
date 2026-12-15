@@ -948,6 +948,13 @@ async function runSuite() {
   const cfgFile = path.join(uiRepo, ".senju-ui-check.json");
   fs.writeFileSync(cfgFile, JSON.stringify({ allowExternalFonts: true }));
   if (runSlop([]).status !== 0) fail(".senju-ui-check.json allowExternalFonts should suppress hotlinked-external-font");
+  // Verify allowExternalFonts does NOT suppress other Hard No-Go rules
+  fs.writeFileSync(
+    fontFile,
+    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Inter\">\n<div class=\"transition-all\">x</div>\n"
+  );
+  if (runSlop(["--allow-external-fonts"]).status !== 1) fail("--allow-external-fonts must not suppress non-font Hard No-Go rules");
+  if (runSlop([]).status !== 1) fail("allowExternalFonts config must not suppress non-font Hard No-Go rules");
   fs.unlinkSync(fontFile);
 
   // Strict config rejections (exit 2)
