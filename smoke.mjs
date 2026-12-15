@@ -827,7 +827,242 @@ async function runSuite() {
     fail("install-senju.sh --into did not copy skills/desktop-os-nuances/SKILL.md");
   }
 
-  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, arch-preview, desktop-os-nuances)\n");
+  // --- Creative UI/UX & Motion Studio Suite: Pack Contracts ---
+  const creativeFiles = [
+    path.join(HERE, "skills", "creative-ui-design", "SKILL.md"),
+    path.join(HERE, "skills", "creative-ui-design", "okf-design-contract.md"),
+  ];
+  for (const f of creativeFiles) {
+    if (!fs.existsSync(f)) fail("missing " + path.relative(HERE, f));
+  }
+
+  const checkPack = (skillName, subDir, expectedRules, expectedRestricted, prefixes) => {
+    const skillDir = path.join(HERE, "skills", skillName);
+    const skillMd = fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
+    const coreGuide = fs.readFileSync(path.join(skillDir, subDir, `idiomatic-${subDir}.md`), "utf8");
+    if (!skillMd.includes("explicitly asks for that file")) {
+      fail(`${skillName}/SKILL.md missing exact 'explicitly asks for that file' phrasing`);
+    }
+    if (!coreGuide.includes("explicitly asks for that file")) {
+      fail(`${skillName}/${subDir}/idiomatic-${subDir}.md missing exact 'explicitly asks for that file' phrasing`);
+    }
+    for (const p of prefixes) {
+      if (!skillMd.includes(`\`${p}\``)) {
+        fail(`${skillName}/SKILL.md missing prefix ${p}`);
+      }
+    }
+    const rules = fs.readdirSync(path.join(skillDir, subDir, "rules")).filter((f) => f.endsWith(".md"));
+    const restricted = fs.readdirSync(path.join(skillDir, subDir, "restricted")).filter((f) => f.endsWith(".md"));
+    if (rules.length !== expectedRules) {
+      fail(`${skillName} expected ${expectedRules} rule files, got ${rules.length}`);
+    }
+    if (restricted.length !== expectedRestricted) {
+      fail(`${skillName} expected ${expectedRestricted} restricted files, got ${restricted.length}`);
+    }
+  };
+  checkPack("ui-ux-best-practices", "ui-ux", 36, 9, ["sec-", "reg-", "form-", "state-", "a11y-", "layout-", "ptr-", "craft-"]);
+  checkPack("motion-best-practices", "motion", 25, 6, ["perf-", "a11y-", "life-", "gpu-", "craft-", "api-", "test-"]);
+
+  // --- Creative UI/UX & Motion Studio Suite: scripts/ui-slop-check.mjs ---
+  const SLOP_CHECK = path.join(HERE, "scripts", "ui-slop-check.mjs");
+  const selfSlop = spawnSync(node, [SLOP_CHECK, "--full-tree", "--repo", HERE], { encoding: "utf8" });
+  if (selfSlop.status !== 0) {
+    fail("ui-slop-check --full-tree failed on grill-with-senju: " + selfSlop.stdout + "\n" + selfSlop.stderr);
+  }
+
+  const uiRepo = path.join(tmpHome, "ui-slop-repo");
+  fs.mkdirSync(uiRepo, { recursive: true });
+  const ugit = (args) =>
+    execFileSync("git", args, {
+      cwd: uiRepo,
+      encoding: "utf8",
+      env: { ...baseEnv, GIT_AUTHOR_NAME: "Smoke", GIT_AUTHOR_EMAIL: "smoke@example.invalid", GIT_COMMITTER_NAME: "Smoke", GIT_COMMITTER_EMAIL: "smoke@example.invalid" },
+    });
+  ugit(["init", "-b", "main"]);
+  fs.writeFileSync(path.join(uiRepo, "README.md"), "# Backend Only\n");
+  ugit(["add", "README.md"]);
+  ugit(["commit", "-m", "init"]);
+
+  const runSlop = (args) => spawnSync(node, [SLOP_CHECK, "--repo", uiRepo, ...args], { encoding: "utf8" });
+
+  // 0-UI-file repo exits 0
+  let sr = runSlop(["--full-tree", "--json"]);
+  if (sr.status !== 0) fail("0-UI-file repo should exit 0: " + sr.stderr);
+  let sj = JSON.parse(sr.stdout);
+  if (sj.scannedFiles !== 0 || !sj.ok) fail("expected 0 scannedFiles & ok:true: " + sr.stdout);
+
+  // Clean UI fixture exits 0 + verifies non-matching safe forms
+  fs.mkdirSync(path.join(uiRepo, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(uiRepo, "src", "Clean.tsx"),
+    [
+      "export function Clean() {",
+      "  const ok = (el: HTMLElement) => el.innerHTML === \"\";",
+      "  const noop = () => { return false; };",
+      "  return (",
+      "    <div className=\"transition-all-items\" style={{ ['--transition-all' as string]: '1' }}>",
+      "      <p>Don't break comment masking</p>",
+      "      <a href=\"https://example.invalid\" target=\"_blank\" rel=\"noopener noreferrer\">Docs</a>",
+      "    </div>",
+      "  );",
+      "}",
+    ].join("\n") + "\n"
+  );
+  sr = runSlop(["--json"]);
+  if (sr.status !== 0) fail("clean UI fixture should exit 0: " + sr.stdout + sr.stderr);
+  sj = JSON.parse(sr.stdout);
+  if (!sj.ok || sj.scannedFiles !== 1 || sj.hardViolations.length !== 0) {
+    fail("unexpected clean UI json result: " + sr.stdout);
+  }
+
+  // All 7 Hard No-Go rules + inline ignore non-suppression
+  const expectRule = (filename, content, ruleId) => {
+    const full = path.join(uiRepo, filename);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+    const res = runSlop(["--json"]);
+    fs.unlinkSync(full);
+    if (res.status !== 1) fail(`expected exit 1 for ${ruleId} in ${filename}, got ${res.status}: ${res.stdout} ${res.stderr}`);
+    const parsed = JSON.parse(res.stdout);
+    const hit = parsed.hardViolations.find((v) => v.rule === ruleId && v.file === filename && typeof v.line === "number");
+    if (!hit) fail(`expected rule ${ruleId} in ${filename}, got ${res.stdout}`);
+  };
+
+  expectRule("src/BadTrans.css", ".btn { transition: all 200ms ease; /* ui-slop-ignore */ }\n", "transition-all");
+  expectRule("src/BadTrans.tsx", "export const X = () => <div className=\"p-2 transition-all\">hi</div>; // ui-slop-ignore\n", "transition-all");
+  expectRule("src/index.html", "<META NAME=\"VIEWPORT\" CONTENT=\"width=device-width, maximum-scale=1\">\n", "viewport-zoom-lock");
+  expectRule("src/BadPaste.tsx", "export const P = () => <input onPaste={(e) => { e.preventDefault(); }} />;\n", "paste-blocking");
+  expectRule("src/BadPaste.html", "<input onpaste=\"return false\" />\n", "paste-blocking");
+  expectRule("src/BadPaste.vue", "<template><input @paste.stop.prevent=\"noop\" /></template>\n", "paste-blocking");
+  expectRule("src/BadPaste.svelte", "<input on:paste|preventDefault={noop} />\n", "paste-blocking");
+  expectRule("src/BadSink.tsx", "export function S(el: HTMLElement, h: string) { el.innerHTML += h; }\n", "unsafe-html-sink");
+  expectRule("src/BadLink.tsx", "export const L = () => <a onClick={() => 1} target=\"_blank\" data-rel=\"noopener\">go</a>;\n", "tabnab-target-blank");
+  expectRule("src/BadWill.css", "@media (min-width: 600px) {\n  *, *::before, *::after {\n    will-change: transform;\n  }\n}\n", "global-will-change");
+  expectRule("src/BadFont.css", "@font-face { src: url(https://fonts.gstatic.com/s/inter.woff2); }\n", "hotlinked-external-font");
+
+  // --allow-external-fonts and .senju-ui-check.json allowExternalFonts suppress hotlinked-external-font only
+  const fontFile = path.join(uiRepo, "src", "FontOnly.html");
+  fs.writeFileSync(fontFile, "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Inter\">\n");
+  if (runSlop([]).status !== 1) fail("hotlinked font should fail by default");
+  if (runSlop(["--allow-external-fonts"]).status !== 0) fail("--allow-external-fonts should suppress hotlinked-external-font");
+  const cfgFile = path.join(uiRepo, ".senju-ui-check.json");
+  fs.writeFileSync(cfgFile, JSON.stringify({ allowExternalFonts: true }));
+  if (runSlop([]).status !== 0) fail(".senju-ui-check.json allowExternalFonts should suppress hotlinked-external-font");
+  fs.unlinkSync(fontFile);
+
+  // Strict config rejections (exit 2)
+  const badConfigs = [
+    "{not-json",
+    JSON.stringify({ unknownKey: true }),
+    '{"__proto__": {"polluted": true}}',
+    JSON.stringify({ ignorePaths: [""] }),
+    JSON.stringify({ ignorePaths: [".///"] }),
+    JSON.stringify({ ignorePaths: ["../escape"] }),
+  ];
+  for (const rawCfg of badConfigs) {
+    fs.writeFileSync(cfgFile, rawCfg);
+    if (runSlop([]).status !== 2) fail("expected exit 2 for bad config: " + rawCfg);
+  }
+  fs.unlinkSync(cfgFile);
+  const externalCfg = path.join(tmpHome, "ext-cfg.json");
+  fs.writeFileSync(externalCfg, "{}");
+  fs.symlinkSync(externalCfg, cfgFile);
+  if (runSlop([]).status !== 2) fail("expected exit 2 for symlinked .senju-ui-check.json");
+  fs.unlinkSync(cfgFile);
+
+  // Intermediate-directory symlink escape skipped safely; repo-root skills/ skipped while src/skills/ scanned
+  const outsideDir = path.join(tmpHome, "outside-ui");
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.writeFileSync(path.join(outsideDir, "Leak.tsx"), "export const Z = () => <div className=\"transition-all\" />;\n");
+  fs.symlinkSync(outsideDir, path.join(uiRepo, "src", "linked-dir"));
+  fs.mkdirSync(path.join(uiRepo, "skills", "vendored"), { recursive: true });
+  fs.writeFileSync(path.join(uiRepo, "skills", "vendored", "Bad.html"), "<input onpaste=\"return false\" />\n");
+  if (runSlop(["--full-tree"]).status !== 0) fail("symlinked dir and repo-root skills/ should be skipped");
+  fs.unlinkSync(path.join(uiRepo, "src", "linked-dir"));
+
+  fs.mkdirSync(path.join(uiRepo, "src", "skills"), { recursive: true });
+  fs.writeFileSync(path.join(uiRepo, "src", "skills", "App.tsx"), "export const A = () => <div className=\"transition-all\" />;\n");
+  if (runSlop(["--full-tree"]).status !== 1) fail("nested src/skills/App.tsx must still be scanned");
+  fs.unlinkSync(path.join(uiRepo, "src", "skills", "App.tsx"));
+
+  // Heuristic warning (100vh) produces warning while exiting 0
+  fs.writeFileSync(path.join(uiRepo, "src", "Warn.css"), ".hero { min-height: 100vh; }\n");
+  sr = runSlop(["--json"]);
+  if (sr.status !== 0) fail("heuristic 100vh warning should still exit 0: " + sr.stdout);
+  sj = JSON.parse(sr.stdout);
+  if (!sj.warnings.some((w) => w.rule === "raw-100vh")) fail("expected raw-100vh warning: " + sr.stdout);
+  fs.unlinkSync(path.join(uiRepo, "src", "Warn.css"));
+
+  // --staged (index blob) and --diff <ref> (committed diff, including [id] route path)
+  const routeDir = path.join(uiRepo, "src", "routes", "[id]");
+  fs.mkdirSync(routeDir, { recursive: true });
+  const routeFile = path.join(routeDir, "Page.tsx");
+  fs.writeFileSync(routeFile, "export const R = () => <div className=\"transition-all\" />;\n");
+  ugit(["add", "src/routes/[id]/Page.tsx"]);
+  // Overwrite working tree to clean so --staged must read index blob
+  fs.writeFileSync(routeFile, "export const R = () => <div className=\"transition-opacity\" />;\n");
+  sr = runSlop(["--staged", "--json"]);
+  if (sr.status !== 1 || !JSON.parse(sr.stdout).hardViolations.some((v) => v.rule === "transition-all")) {
+    fail("--staged failed to read index blob for [id] path: " + sr.stdout + sr.stderr);
+  }
+  // Commit the staged bad version, keep working tree clean, verify --diff main~1 catches it
+  ugit(["commit", "-m", "add bad route"]);
+  fs.writeFileSync(routeFile, "export const R = () => <div className=\"transition-opacity\" />;\n");
+  sr = runSlop(["--diff", "HEAD~1", "--json"]);
+  if (sr.status !== 1 || !JSON.parse(sr.stdout).hardViolations.some((v) => v.rule === "transition-all")) {
+    fail("--diff HEAD~1 failed to detect committed violation: " + sr.stdout + sr.stderr);
+  }
+
+  // --- Installer assertions for new skills, ui-slop-check.mjs, external source stamp, and --strict-ui-check ---
+  for (const rel of [
+    path.join("skills", "creative-ui-design", "SKILL.md"),
+    path.join("skills", "creative-ui-design", "okf-design-contract.md"),
+    path.join("skills", "ui-ux-best-practices", "SKILL.md"),
+    path.join("skills", "motion-best-practices", "SKILL.md"),
+    path.join("scripts", "ui-slop-check.mjs"),
+  ]) {
+    if (!fs.existsSync(path.join(installTarget, rel))) {
+      fail("install-senju.sh --into did not copy " + rel);
+    }
+  }
+  const targetAgents = fs.readFileSync(path.join(installTarget, "AGENTS.md"), "utf8");
+  const targetClaude = fs.readFileSync(path.join(installTarget, "CLAUDE.md"), "utf8");
+  if (!/<!-- senju-source: [A-Za-z0-9._/-]+@[A-Za-z0-9._/-]+ -->/.test(targetAgents)) {
+    fail("external install AGENTS.md missing <!-- senju-source: ... --> stamp");
+  }
+  if (!/<!-- senju-source: [A-Za-z0-9._/-]+@[A-Za-z0-9._/-]+ -->/.test(targetClaude)) {
+    fail("external install CLAUDE.md missing <!-- senju-source: ... --> stamp");
+  }
+  // Read-only check: grill-with-senju's own tracked AGENTS.md/CLAUDE.md must NOT contain senju-source stamp
+  if (fs.readFileSync(path.join(HERE, "AGENTS.md"), "utf8").includes("<!-- senju-source:")) {
+    fail("grill-with-senju AGENTS.md must not contain <!-- senju-source: stamp");
+  }
+  if (fs.readFileSync(path.join(HERE, "CLAUDE.md"), "utf8").includes("<!-- senju-source:")) {
+    fail("grill-with-senju CLAUDE.md must not contain <!-- senju-source: stamp");
+  }
+
+  // External target with UI slop fixture: warns (exit 0) by default, fails (exit 1) with --strict-ui-check
+  const slopTarget = path.join(tmpHome, "slop-install-target");
+  fs.mkdirSync(path.join(slopTarget, "src"), { recursive: true });
+  fs.writeFileSync(path.join(slopTarget, "src", "App.css"), ".x { transition: all 100ms; }\n");
+  const slopWarnRes = spawnSync(
+    path.join(HERE, "install-senju.sh"),
+    ["--into", slopTarget],
+    { env: installEnv, encoding: "utf8" }
+  );
+  if (slopWarnRes.status !== 0 || !slopWarnRes.stdout.includes("warn  ui-slop-check")) {
+    fail("install-senju.sh --into should warn (exit 0) on external UI slop: " + slopWarnRes.stdout + slopWarnRes.stderr);
+  }
+  const slopStrictRes = spawnSync(
+    path.join(HERE, "install-senju.sh"),
+    ["--strict-ui-check", "--into", slopTarget],
+    { env: installEnv, encoding: "utf8" }
+  );
+  if (slopStrictRes.status !== 1 || !slopStrictRes.stdout.includes("fail  ui-slop-check")) {
+    fail("install-senju.sh --strict-ui-check should fail (exit 1) on external UI slop: " + slopStrictRes.stdout + slopStrictRes.stderr);
+  }
+
+  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check)\n");
 }
 
 let exitCode = 0;

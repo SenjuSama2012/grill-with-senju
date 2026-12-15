@@ -22,6 +22,9 @@ This directory combines pinned upstream skills from [mattpocock/skills](https://
 | `typescript-best-practices/` | TypeScript floor: core style guide, then one file from `typescript/rules/`. `any`, an overriding `as`, a non-null `!`, and ts-comment suppressions are a hard no-go. |
 | `react-best-practices/` | React floor: core style guide, then one file from `react/rules/`. State-copying effects, click-handling effects, index keys on changing lists, and render-time keys are a hard no-go. |
 | `ui-ux-standards/` | Stack-agnostic UI/UX rubric for Touchpoint 1 UI Surface Contracts and single-pass `code-review` Standards checks (Hard Failures vs. Non-Blocking Polish). |
+| `creative-ui-design/` | Touchpoint 1 art direction (12-archetype Vibe-to-Lingo matrix, 3-question interview, 9-section `DESIGN.md` contract, 100% free artistic arsenal, optional MCP slots, and public BYOW `okf-design-contract.md`). |
+| `ui-ux-best-practices/` | UI/UX floor: core style guide (`ui-ux/idiomatic-ui-ux.md`), 36 rules across 8 prefixes, and 9 Hard No-Go bans covering client XSS/SVG/URLs, font privacy, paste/zoom/focus a11y, and interactive states. |
+| `motion-best-practices/` | Motion & GPU floor: core guide (`motion/idiomatic-motion.md`), 25 rules across 7 prefixes, and 6 Hard No-Go bans covering compositor-only properties, `transition: all`, rAF/GSAP/WebGL cleanup, vestibular safety, and `will-change`. |
 | `security-standards/` | Stack-agnostic security, privacy, AI-agent/MCP, supply-chain, and hardening rubric loaded across Touchpoint 1, Goldfish Hostile audits, implementation, and `code-review`. |
 | `desktop-os-nuances/` | Opt-in desktop OS hardening & runtime nuances for Tauri, Electron, WebKitGTK, Wayland, Windows WebView2, NVIDIA DMA-BUF, and OS file watchers. |
 | `public-release/` | Stack-agnostic playbook for pre-open-source sanitization, two-clone clean-history GitHub publishing, release hardening, and leak incident response. |

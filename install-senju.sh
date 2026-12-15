@@ -13,6 +13,7 @@
 #   ./install-senju.sh --dry-run            print the plan, write nothing, exit 0
 #   ./install-senju.sh --strict-forgejo     fail exit code if Forgejo host/token is unreachable
 #   ./install-senju.sh --strict-leak-check  fail exit code if pre-push-leak-check --full-tree finds leaks in target
+#   ./install-senju.sh --strict-ui-check    fail exit code if ui-slop-check --full-tree finds hard violations in target
 #   ./install-senju.sh check                machine checks (writes nothing to repo or $HOME; runs smoke.mjs in /tmp)
 
 set -u
@@ -29,6 +30,7 @@ DRY=0
 CHECK_ONLY=0
 STRICT_FORGEJO=0
 STRICT_LEAK_CHECK=0
+STRICT_UI_CHECK=0
 TARGET=""
 
 pass() { printf 'pass  %s\n' "$1"; PASS=$((PASS + 1)); }
@@ -48,6 +50,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1 ;;
     --strict-forgejo) STRICT_FORGEJO=1 ;;
     --strict-leak-check) STRICT_LEAK_CHECK=1 ;;
+    --strict-ui-check) STRICT_UI_CHECK=1 ;;
     --into)
       shift
       if [ $# -eq 0 ] || [ -z "${1:-}" ]; then
@@ -64,11 +67,11 @@ while [ $# -gt 0 ]; do
       ;;
     check|--check) CHECK_ONLY=1 ;;
     -h|--help)
-      sed -n '2,17p' "$0"
+      sed -n '2,18p' "$0"
       exit 0
       ;;
     *)
-      printf 'usage: ./install-senju.sh [--dry-run] [--strict-forgejo] [--strict-leak-check] [--into DIR] [check]\n' >&2
+      printf 'usage: ./install-senju.sh [--dry-run] [--strict-forgejo] [--strict-leak-check] [--strict-ui-check] [--into DIR] [check]\n' >&2
       exit 2
       ;;
   esac
@@ -232,7 +235,7 @@ install_scripts() {
   if is_same_repo; then
     return 0
   fi
-  for script in skill-tool.mjs pre-push-leak-check.mjs; do
+  for script in skill-tool.mjs pre-push-leak-check.mjs ui-slop-check.mjs; do
     src="$ROOT/scripts/$script"
     dest="$TARGET/scripts/$script"
     [ -f "$src" ] || continue
@@ -247,6 +250,8 @@ install_scripts() {
 
 upsert_agent_rules_block() {
   local file="$1"
+  local stamp_branch=""
+  local stamp_sha=""
   if [ "$DRY" -eq 1 ]; then
     printf 'dry-run: upsert Grill with Senju rules block in %s\n' "$file"
     return 0
@@ -255,13 +260,26 @@ upsert_agent_rules_block() {
     printf 'fail  Node is required to write %s\n' "$file" >&2
     exit 1
   fi
-  node - "$file" <<'NODE' || { printf 'fail  could not update %s\n' "$file" >&2; exit 1; }
+  if ! is_same_repo; then
+    stamp_branch="$(git -C "$ROOT" symbolic-ref --short HEAD 2>/dev/null || printf 'detached')"
+    stamp_sha="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
+  fi
+  node - "$file" "$stamp_branch" "$stamp_sha" <<'NODE' || { printf 'fail  could not update %s\n' "$file" >&2; exit 1; }
 const fs = require("node:fs");
 const file = process.argv[2];
+const rawBranch = process.argv[3] || "";
+const rawSha = process.argv[4] || "";
+const cleanPart = (s, fallback) => {
+  const sanitized = String(s).replace(/[^A-Za-z0-9._/-]/g, "").replace(/-{2,}/g, "-");
+  return sanitized || fallback;
+};
 const start = "<!-- grill-with-senju:start -->";
 const end = "<!-- grill-with-senju:end -->";
-const block = [
-  start,
+const lines = [start];
+if (rawBranch || rawSha) {
+  lines.push(`<!-- senju-source: ${cleanPart(rawBranch, "detached")}@${cleanPart(rawSha, "unknown")} -->`);
+}
+lines.push(
   "## Grill with Senju",
   "",
   "- **Workflow:** Follow `skills/grill-with-senju/SKILL.md` (3 touchpoints: Design on Card UI → Token-capped Goldfish gate → Goal Handoff (`/goal` All/Scoped or Interactive) → Autonomous `to-tickets` / `implement-spec` / single-pass `code-review` / local commit → Human confirmation before `git push` & PR → Final PR review).",
@@ -272,15 +290,17 @@ const block = [
   "- **PRs & follow-ups (Forgejo or GitHub):** Every pull request must go through `skills/commit-push-pr/SKILL.md` and `skills/pr/SKILL.md` (running the pre-PR follow-up safety check, pausing for explicit human confirmation before `git push` or PR creation, pushing explicitly to `forgejo` or GitHub `origin`, and listing every `goldfish-followup` / `review-followup` issue under `## Follow-Up Issues`).",
   "- **Pulling & fixing issues:** Use `skills/issue-runner/SKILL.md` to pull open Forgejo/GitHub issues, rank them by severity/blast radius, pick one with the user, and route it into Fast Track (`implement` + `commit-push-pr`) or Design Track (`grill-with-senju`) with `Closes #<n>`.",
   "- **Security & pre-push leak gate:** Follow `skills/security-standards/SKILL.md` (Trust & Privacy Boundary in Touchpoint 1, 7-point Hostile Security Pass in Goldfish, security triggers in `implement`/`implement-spec`/`code-review`). Always run `node scripts/pre-push-leak-check.mjs` before `git push` (fail closed), and use `skills/public-release/SKILL.md` for clean-history public GitHub snapshots.",
+  "- **Creative UI/UX, Motion & slop gate:** For UI-bearing features, use `skills/creative-ui-design/SKILL.md` in Touchpoint 1 to lock repo-root `DESIGN.md` (with optional BYOW OKF Design Bundle via `skills/creative-ui-design/okf-design-contract.md`), enforce `skills/ui-ux-best-practices/SKILL.md` + `skills/ui-ux-standards/SKILL.md` (and `skills/motion-best-practices/SKILL.md` on motion/GPU diffs) during build and `code-review`, and run `node scripts/ui-slop-check.mjs` on UI changes when present.",
   "- **AI co-author attribution (non-negotiable):** Every git commit written or assisted by an AI agent **must** include an accurate `Co-Authored-By:` trailer identifying the model/harness (e.g., `Co-Authored-By: Grok <noreply@x.ai>`, `Co-Authored-By: Gemini <noreply@google.com>`, `Co-Authored-By: Claude <noreply@anthropic.com>`) after a blank line at the end of the commit message so Forgejo and GitHub credit AI contributors accurately.",
   "- **First-time repo setup:** If `docs/agents/issue-tracker.md` or `docs/agents/domain.md` is missing, run `skills/setup-matt-pocock-skills/SKILL.md` (Forgejo and GitHub templates included).",
-  end,
-].join("\n");
+  end
+);
+const block = lines.join("\n");
 
 let content = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "# Agent Instructions\n";
 const re = new RegExp(start + "[\\s\\S]*?" + end, "m");
 if (re.test(content)) {
-  content = content.replace(re, block);
+  content = content.replace(re, () => block);
 } else {
   content = content.replace(/\s*$/, "") + "\n\n" + block + "\n";
 }
@@ -412,6 +432,12 @@ machine_checks() {
     fail "scripts/pre-push-leak-check.mjs missing in ${TARGET}" "Re-run ./install-senju.sh --into ${TARGET}"
   fi
 
+  if [ -f "$TARGET/scripts/ui-slop-check.mjs" ]; then
+    pass "scripts/ui-slop-check.mjs present in target"
+  else
+    fail "scripts/ui-slop-check.mjs missing in ${TARGET}" "Re-run ./install-senju.sh --into ${TARGET}"
+  fi
+
   if [ -f "$TARGET/AGENTS.md" ] && [ -f "$TARGET/CLAUDE.md" ] && [ -f "$TARGET/.cursor/rules/senju-chat.mdc" ]; then
     pass "Cross-agent rules present (AGENTS.md, CLAUDE.md, .cursor/rules/senju-chat.mdc)"
   else
@@ -465,6 +491,16 @@ machine_checks() {
       fail "pre-push-leak-check --full-tree found leaks in ${TARGET}" "Run: node \"$TARGET/scripts/pre-push-leak-check.mjs\" --full-tree --repo \"${TARGET}\""
     else
       warn "pre-push-leak-check --full-tree found leaks in ${TARGET}" "Run: node \"$TARGET/scripts/pre-push-leak-check.mjs\" --full-tree --repo \"${TARGET}\""
+    fi
+  fi
+
+  if [ -f "$TARGET/scripts/ui-slop-check.mjs" ] && command -v node >/dev/null 2>&1 && [ "${NODE_MAJOR:-0}" -ge 20 ] 2>/dev/null; then
+    if node "$TARGET/scripts/ui-slop-check.mjs" --full-tree --repo "${TARGET}" >/dev/null 2>&1; then
+      pass "ui-slop-check --full-tree clean in ${TARGET}"
+    elif is_same_repo || [ "$STRICT_UI_CHECK" -eq 1 ]; then
+      fail "ui-slop-check --full-tree found hard violations in ${TARGET}" "Run: node \"$TARGET/scripts/ui-slop-check.mjs\" --full-tree --repo \"${TARGET}\""
+    else
+      warn "ui-slop-check --full-tree found hard violations in ${TARGET}" "Run: node \"$TARGET/scripts/ui-slop-check.mjs\" --full-tree --repo \"${TARGET}\""
     fi
   fi
 
