@@ -13,7 +13,7 @@ Inspect `docs/agents/issue-tracker.md` (if present) and `git remote -v`:
 
 1. **Forgejo:** Use when `docs/agents/issue-tracker.md` specifies Forgejo, or a `forgejo` git remote exists. Target remote: **`forgejo`**.
 2. **GitHub:** Use when `docs/agents/issue-tracker.md` specifies GitHub, or no `forgejo` remote exists and `origin` points at `github.com`. Target remote: **`origin`**.
-3. If both `forgejo` and a GitHub `origin` exist and `docs/agents/issue-tracker.md` does not name one, default to **`forgejo`** (or ask if ambiguous).
+3. If a `forgejo` remote exists, the target is **`forgejo`**. Do not push a `github` remote, and do not ask which remote to use. GitHub remains the target only when no `forgejo` remote exists and `origin` points at `github.com`.
 
 ## 2. Pre-Flight Checks
 
@@ -100,5 +100,7 @@ Stop and report the exact missing item if any of these fail — never invent cre
      EOF
      ```
    Then report the PR URL to the user.
+
+7. **After the pull request merges, run `skills/retro/SKILL.md`.** Do not run it before the merge. If every answer is nothing, stop. If an answer is reusable, file the `lesson` issue the way that skill says. If the tracker cannot be reached, leave the three answers under `## Deferred Follow-Ups`. Then tell the user, in plain language, what merged, whether a lesson was filed, and that the next piece in the cycle can start. Do not start that next piece from the retro.
 
 Do not draft step 4 before the PR exists. Do not push before commits exist on the branch. If any step fails, stop and report the exact failing step rather than opening duplicate PRs.
