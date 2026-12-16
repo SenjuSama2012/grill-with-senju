@@ -392,7 +392,7 @@ function collectFiles(opts, repoRoot, canonicalRepo, isGitRepo, config) {
     runGit(repoRoot, ["rev-parse", "--verify", "--end-of-options", opts.diffRef + "^{commit}"]);
     const diffRaw = runGit(
       repoRoot,
-      ["diff", "--name-only", "--diff-filter=ACMR", "-z", opts.diffRef + "...HEAD"],
+      ["diff", "--name-only", "--diff-filter=ACMR", "-z", opts.diffRef + "...HEAD", "--"],
       { encoding: null }
     );
     const headMap = loadHeadTreeMap(repoRoot);
@@ -492,7 +492,7 @@ function detectRepoDialect(opts, repoRoot, canonicalRepo, blobMap) {
       repoHasSqlite = true;
     }
     if (
-      /\btokio-postgres\b|\bpostgres\b|\bpgx\b|\bpsycopg\d*(?:-binary)?\b|\basyncpg\b|github\.com\/jack\/pgx|github\.com\/lib\/pq|provider\s*=\s*"postgres(?:ql)?"|dialect\s*:\s*['"]postgresql['"]/i.test(text)
+      /\btokio-postgres\b|\bpostgres\b|\bpgx\b|\bpsycopg\d*(?:-binary)?\b|\basyncpg\b|github\.com\/jackc\/pgx|github\.com\/lib\/pq|provider\s*=\s*"postgres(?:ql)?"|dialect\s*:\s*['"]postgresql['"]/i.test(text)
     ) {
       repoHasPostgres = true;
     }
@@ -1132,9 +1132,7 @@ function scanSqlFile(rel, rawContent, configDialect, repoDialect, hardViolations
         }
       }
 
-      if (isBaseline) continue;
-
-      // pg-index-not-concurrent
+      // pg-index-not-concurrent (same-file tables/indexes are always exempt; pre-existing tables require CONCURRENTLY even in baseline-named files)
       const createIdx = /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.exec(s.text);
       if (createIdx && !/^CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\b/i.test(s.text)) {
         const onTbl = /\bON\s+(?:ONLY\s+)?("[^"]+"|[\w.]+)/i.exec(s.text);
