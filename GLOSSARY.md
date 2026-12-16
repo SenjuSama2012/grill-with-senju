@@ -57,3 +57,19 @@ One intentional, signature tactile or visual micro-detail (such as a mechanical 
 ## Deterministic UI Slop Gate
 A zero-dependency local scanner (`scripts/ui-slop-check.mjs`) that checks staged, diffed, or full-tree UI files for unambiguous mechanical Hard No-Go violations at zero LLM token cost, failing closed on confirmed breaches while emitting non-blocking warnings for softer heuristics.
 - **Avoid:** LLM style police, regex sanitizer
+
+## Prefix-Indexed Rules
+Domain rule files under a skill's `rules/` directory grouped by short filename prefix (such as `sqlite-`, `pg-`, `redis-`, `sync-`) so agents open only the files matching the technology touched by the current diff instead of loading the entire domain catalog.
+- **Avoid:** monolithic rubric, load-everything skill
+
+## Metadata-Only Quarantine
+Isolating a legacy or unparseable persistence/sync record by recording only structural metadata (record ID, schema version, error class, timestamp, cursor/offset) with zero raw payload body stored or logged, preventing secret/PII leakage while allowing the main cursor to advance past non-security decode failures.
+- **Avoid:** dead-letter payload dump, silent skip
+
+## Expand-and-Contract
+A multi-release zero-downtime schema migration discipline (add nullable column or non-volatile default → dual-write → batched backfill → `NOT VALID` constraint + `VALIDATE` → drop old column in a later release) that prevents `ACCESS EXCLUSIVE` table rewrites and cross-version outages.
+- **Avoid:** in-place destructive migration
+
+## Deterministic DB Hygiene Gate
+A zero-dependency local scanner (`scripts/db-hygiene-check.mjs`) that checks staged, diffed, or full-tree SQL, migration, and persistence files for unambiguous, dialect-aware Hard No-Go violations at zero LLM token cost, failing closed on confirmed breaches while emitting non-blocking warnings for softer heuristics.
+- **Avoid:** SQL parser replacement, blind regex linter

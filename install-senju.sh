@@ -14,6 +14,7 @@
 #   ./install-senju.sh --strict-forgejo     fail exit code if Forgejo host/token is unreachable
 #   ./install-senju.sh --strict-leak-check  fail exit code if pre-push-leak-check --full-tree finds leaks in target
 #   ./install-senju.sh --strict-ui-check    fail exit code if ui-slop-check --full-tree finds hard violations in target
+#   ./install-senju.sh --strict-db-check    fail exit code if db-hygiene-check --full-tree finds hard violations in target
 #   ./install-senju.sh check                machine checks (writes nothing to repo or $HOME; runs smoke.mjs in /tmp)
 
 set -u
@@ -31,6 +32,7 @@ CHECK_ONLY=0
 STRICT_FORGEJO=0
 STRICT_LEAK_CHECK=0
 STRICT_UI_CHECK=0
+STRICT_DB_CHECK=0
 TARGET=""
 
 pass() { printf 'pass  %s\n' "$1"; PASS=$((PASS + 1)); }
@@ -51,6 +53,7 @@ while [ $# -gt 0 ]; do
     --strict-forgejo) STRICT_FORGEJO=1 ;;
     --strict-leak-check) STRICT_LEAK_CHECK=1 ;;
     --strict-ui-check) STRICT_UI_CHECK=1 ;;
+    --strict-db-check) STRICT_DB_CHECK=1 ;;
     --into)
       shift
       if [ $# -eq 0 ] || [ -z "${1:-}" ]; then
@@ -67,11 +70,11 @@ while [ $# -gt 0 ]; do
       ;;
     check|--check) CHECK_ONLY=1 ;;
     -h|--help)
-      sed -n '2,18p' "$0"
+      sed -n '2,19p' "$0"
       exit 0
       ;;
     *)
-      printf 'usage: ./install-senju.sh [--dry-run] [--strict-forgejo] [--strict-leak-check] [--strict-ui-check] [--into DIR] [check]\n' >&2
+      printf 'usage: ./install-senju.sh [--dry-run] [--strict-forgejo] [--strict-leak-check] [--strict-ui-check] [--strict-db-check] [--into DIR] [check]\n' >&2
       exit 2
       ;;
   esac
@@ -235,7 +238,7 @@ install_scripts() {
   if is_same_repo; then
     return 0
   fi
-  for script in skill-tool.mjs pre-push-leak-check.mjs ui-slop-check.mjs; do
+  for script in skill-tool.mjs pre-push-leak-check.mjs ui-slop-check.mjs db-hygiene-check.mjs; do
     src="$ROOT/scripts/$script"
     dest="$TARGET/scripts/$script"
     [ -f "$src" ] || continue
@@ -291,6 +294,7 @@ lines.push(
   "- **Pulling & fixing issues:** Use `skills/issue-runner/SKILL.md` to pull open Forgejo/GitHub issues, rank them by severity/blast radius, pick one with the user, and route it into Fast Track (`implement` + `commit-push-pr`) or Design Track (`grill-with-senju`) with `Closes #<n>`.",
   "- **Security & pre-push leak gate:** Follow `skills/security-standards/SKILL.md` (Trust & Privacy Boundary in Touchpoint 1, 7-point Hostile Security Pass in Goldfish, security triggers in `implement`/`implement-spec`/`code-review`). Always run `node scripts/pre-push-leak-check.mjs` before `git push` (fail closed), and use `skills/public-release/SKILL.md` for clean-history public GitHub snapshots.",
   "- **Creative UI/UX, Motion & slop gate:** For UI-bearing features, use `skills/creative-ui-design/SKILL.md` in Touchpoint 1 to lock repo-root `DESIGN.md` (with optional BYOW OKF Design Bundle via `skills/creative-ui-design/okf-design-contract.md`), enforce `skills/ui-ux-best-practices/SKILL.md` + `skills/ui-ux-standards/SKILL.md` (and `skills/motion-best-practices/SKILL.md` on motion/GPU diffs) during build and `code-review`, and run `node scripts/ui-slop-check.mjs` on UI changes when present.",
+  "- **Database & persistence hygiene gate:** For persistence, migration, cache, or sync/outbox features, load `skills/database-standards/SKILL.md` (core floor + only matching `sqlite-`/`pg-`/`redis-`/`sync-` rules) across Touchpoint 1, Goldfish, build, and `code-review`, and run `node scripts/db-hygiene-check.mjs` on persistence changes when present.",
   "- **AI co-author attribution (non-negotiable):** Every git commit written or assisted by an AI agent **must** include an accurate `Co-Authored-By:` trailer identifying the model/harness (e.g., `Co-Authored-By: Grok <noreply@x.ai>`, `Co-Authored-By: Gemini <noreply@google.com>`, `Co-Authored-By: Claude <noreply@anthropic.com>`) after a blank line at the end of the commit message so Forgejo and GitHub credit AI contributors accurately.",
   "- **First-time repo setup:** If `docs/agents/issue-tracker.md` or `docs/agents/domain.md` is missing, run `skills/setup-matt-pocock-skills/SKILL.md` (Forgejo and GitHub templates included).",
   end
@@ -438,6 +442,12 @@ machine_checks() {
     fail "scripts/ui-slop-check.mjs missing in ${TARGET}" "Re-run ./install-senju.sh --into ${TARGET}"
   fi
 
+  if [ -f "$TARGET/scripts/db-hygiene-check.mjs" ]; then
+    pass "scripts/db-hygiene-check.mjs present in target"
+  else
+    fail "scripts/db-hygiene-check.mjs missing in ${TARGET}" "Re-run ./install-senju.sh --into ${TARGET}"
+  fi
+
   if [ -f "$TARGET/AGENTS.md" ] && [ -f "$TARGET/CLAUDE.md" ] && [ -f "$TARGET/.cursor/rules/senju-chat.mdc" ]; then
     pass "Cross-agent rules present (AGENTS.md, CLAUDE.md, .cursor/rules/senju-chat.mdc)"
   else
@@ -501,6 +511,16 @@ machine_checks() {
       fail "ui-slop-check --full-tree found hard violations in ${TARGET}" "Run: node \"$TARGET/scripts/ui-slop-check.mjs\" --full-tree --repo \"${TARGET}\""
     else
       warn "ui-slop-check --full-tree found hard violations in ${TARGET}" "Run: node \"$TARGET/scripts/ui-slop-check.mjs\" --full-tree --repo \"${TARGET}\""
+    fi
+  fi
+
+  if [ -f "$TARGET/scripts/db-hygiene-check.mjs" ] && command -v node >/dev/null 2>&1 && [ "${NODE_MAJOR:-0}" -ge 20 ] 2>/dev/null; then
+    if node "$TARGET/scripts/db-hygiene-check.mjs" --full-tree --repo "${TARGET}" >/dev/null 2>&1; then
+      pass "db-hygiene-check --full-tree clean in ${TARGET}"
+    elif is_same_repo || [ "$STRICT_DB_CHECK" -eq 1 ]; then
+      fail "db-hygiene-check --full-tree found hard violations in ${TARGET}" "Run: node \"$TARGET/scripts/db-hygiene-check.mjs\" --full-tree --repo \"${TARGET}\""
+    else
+      warn "db-hygiene-check --full-tree found hard violations in ${TARGET}" "Run: node \"$TARGET/scripts/db-hygiene-check.mjs\" --full-tree --repo \"${TARGET}\""
     fi
   fi
 
