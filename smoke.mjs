@@ -712,6 +712,191 @@ async function runSuite() {
     fail("token --copy missing GRILL_CLIPBOARD_CMD must fail with ENOENT without leaking secret: " + copyMissingBin.stderr);
   }
 
+  // --- #12: Card UI in-page session key gate (no window.prompt, retryable, header-only) ---
+  const pageHtml = fs.readFileSync(path.join(HERE, "skills", "grill-with-ui", "page.html"), "utf8");
+  if (pageHtml.includes("window.prompt") || pageHtml.includes("authPrompted")) {
+    fail("page.html must not use window.prompt or latched authPrompted flag");
+  }
+  const authInputMatch = pageHtml.match(/<input[^>]*id="auth-token"[^>]*>/);
+  if (!authInputMatch) fail("page.html missing #auth-token input");
+  if (/\bname\s*=/.test(authInputMatch[0]) || /\bonpaste\s*=/.test(authInputMatch[0])) {
+    fail("page.html #auth-token must not set name= or block paste");
+  }
+  const scriptMatch = pageHtml.match(/<script>([\s\S]*?)<\/script>/);
+  if (!scriptMatch) fail("page.html missing inline script");
+  const pageScript = scriptMatch[1];
+
+  const runPageAuthHarness = async (initialStorage) => {
+    const storageMap = new Map(Object.entries(initialStorage || {}));
+    const elements = new Map();
+    const makeEl = (id, extra = {}) => {
+      const listeners = new Map();
+      const attrs = new Map();
+      const classSet = new Set();
+      const el = {
+        id,
+        hidden: id === "auth-gate" || id === "auth-error" || id === "preview-region" || id === "preview-modal",
+        value: "",
+        type: id === "auth-token" ? "password" : "",
+        disabled: false,
+        textContent: "",
+        innerHTML: "",
+        className: "",
+        focused: false,
+        selected: false,
+        classList: {
+          toggle(c) { if (classSet.has(c)) { classSet.delete(c); return false; } classSet.add(c); return true; },
+          remove(c) { classSet.delete(c); },
+        },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        removeAttribute(k) { attrs.delete(k); },
+        addEventListener(ev, fn) {
+          if (!listeners.has(ev)) listeners.set(ev, []);
+          listeners.get(ev).push(fn);
+        },
+        async dispatch(ev, eventObj = {}) {
+          const fns = listeners.get(ev) || [];
+          for (const fn of fns) await fn(eventObj);
+        },
+        focus() { el.focused = true; },
+        select() { el.selected = true; },
+        querySelector() { return null; },
+        ...extra,
+      };
+      elements.set(id, el);
+      return el;
+    };
+    const ids = [
+      "banner", "topic", "doc", "terms-toggle", "status", "terms", "nav",
+      "main", "main-head", "main-body", "aside", "staged", "send-err", "send",
+      "preview-region", "preview-tabs", "preview-pick", "preview-source-toggle",
+      "preview-expand", "preview-warn", "preview-loading", "preview-host", "preview-source",
+      "preview-modal", "modal-preview-tabs", "modal-preview-pick", "modal-preview-source-toggle",
+      "modal-preview-close", "modal-preview-warn", "modal-preview-loading", "modal-preview-host", "modal-preview-source",
+      "auth-gate", "auth-form", "auth-token", "auth-reveal", "auth-error", "auth-submit",
+    ];
+    for (const id of ids) makeEl(id);
+
+    const fetchCalls = [];
+    const expectedTok = "valid-hermes-key-987654321";
+    const sampleState = JSON.stringify({
+      topic: "Hermes Card Test",
+      doc: "docs/test.md",
+      agent: { status: "waiting", handled: 0 },
+      terms: [],
+      questions: [{ id: "q1", round: 1, title: "Works in Hermes?", status: "open", options: [{ k: "A", text: "Yes" }], rec: { option: "A", why: "Inline field" } }],
+      pendingSeqs: [],
+    });
+
+    const docEl = makeEl("documentElement");
+    const bodyEl = makeEl("body");
+    const headEl = makeEl("head", { appendChild() {} });
+    const ctx = {
+      window: {
+        location: { origin: "http://127.0.0.1:4123" },
+        prompt() { fail("window.prompt must never be called"); },
+        matchMedia() { return { matches: false, addEventListener() {} }; },
+      },
+      document: {
+        title: "",
+        activeElement: null,
+        documentElement: docEl,
+        body: bodyEl,
+        head: headEl,
+        getElementById(id) { return elements.get(id) || makeEl(id); },
+        querySelectorAll() { return []; },
+        addEventListener() {},
+        createElement(tag) { return makeEl(tag); },
+      },
+      sessionStorage: {
+        getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+        setItem(k, v) { storageMap.set(k, String(v)); },
+        removeItem(k) { storageMap.delete(k); },
+      },
+      localStorage: {
+        getItem() { return null; },
+        setItem() {},
+      },
+      fetch: async (reqUrl, opts = {}) => {
+        fetchCalls.push({ url: reqUrl, headers: opts.headers || {} });
+        if (String(reqUrl).includes("?") || String(reqUrl).includes(expectedTok)) {
+          fail("session key leaked into request URL: " + reqUrl);
+        }
+        const tok = (opts.headers && opts.headers["x-grill-token"]) || "";
+        if (tok === expectedTok) {
+          return { ok: true, status: 200, text: async () => sampleState, json: async () => ({ ok: true, seq: 1 }) };
+        }
+        return { ok: false, status: 401, text: async () => '{"error":"unauthorized"}', json: async () => ({ error: "unauthorized" }) };
+      },
+      setTimeout() { return 0; },
+      Date,
+      Number,
+      Boolean,
+      Array,
+      Object,
+      JSON,
+      Error,
+      Math,
+    };
+    vm.runInNewContext(pageScript, ctx);
+    await new Promise((r) => setImmediate(r));
+    return { elements, storageMap, fetchCalls, expectedTok };
+  };
+
+  // 1) Initial 401 opens in-page gate, empty submit errors, rejected key stays open with error, valid second paste unlocks.
+  const h1 = await runPageAuthHarness({});
+  if (h1.elements.get("auth-gate").hidden !== false) fail("auth-gate must open on initial 401");
+  if (!h1.elements.get("auth-token").focused) fail("auth-token must receive focus when gate opens");
+  if (h1.elements.get("auth-error").hidden !== true) fail("initial unauthenticated gate must not show error before submit");
+
+  await h1.elements.get("auth-form").dispatch("submit", { preventDefault() {} });
+  if (h1.elements.get("auth-gate").hidden !== false || h1.elements.get("auth-error").hidden !== false) {
+    fail("empty session key submit must keep gate open with visible error");
+  }
+
+  h1.elements.get("auth-token").value = "wrong-key";
+  await h1.elements.get("auth-form").dispatch("submit", { preventDefault() {} });
+  if (h1.elements.get("auth-gate").hidden !== false || !h1.elements.get("auth-error").textContent.includes("rejected")) {
+    fail("rejected key must keep gate open with rejection error");
+  }
+  if (h1.storageMap.has("grill_token:http://127.0.0.1:4123")) {
+    fail("rejected key must not remain in sessionStorage");
+  }
+
+  h1.elements.get("auth-token").value = "  " + h1.expectedTok + "\n";
+  await h1.elements.get("auth-form").dispatch("submit", { preventDefault() {} });
+  if (h1.elements.get("auth-gate").hidden !== true) fail("valid second paste must close auth-gate");
+  if (h1.elements.get("auth-token").value !== "") fail("auth-token input must clear after unlock");
+  if (h1.storageMap.get("grill_token:http://127.0.0.1:4123") !== h1.expectedTok) {
+    fail("valid key must be stored in sessionStorage under grill_token:<origin>");
+  }
+  if (h1.elements.get("topic").textContent !== "Hermes Card Test") {
+    fail("valid key must immediately load and render state");
+  }
+
+  // 2) Reload in same tab with stored key does not ask again.
+  const h2 = await runPageAuthHarness({ "grill_token:http://127.0.0.1:4123": h1.expectedTok });
+  if (h2.elements.get("auth-gate").hidden !== true) fail("reload with valid stored key must not show auth-gate");
+  if (h2.elements.get("topic").textContent !== "Hermes Card Test") fail("reload with valid stored key must render state");
+
+  // 3) Mid-session POST /send 401 opens auth-gate, clears stale token, and restores focus to #send on unlock.
+  h2.elements.get("body").dispatch("click", {
+    target: {
+      id: "",
+      closest(sel) { return sel === ".opt" ? { getAttribute(k) { return k === "data-opt" ? "A" : null; } } : null; },
+    },
+  });
+  h2.storageMap.set("grill_token:http://127.0.0.1:4123", "expired-key");
+  const sendBtn = h2.elements.get("send");
+  sendBtn.focused = false;
+  await sendBtn.onclick();
+  if (h2.elements.get("auth-gate").hidden !== false) fail("POST /send 401 must open auth-gate");
+  if (h2.storageMap.has("grill_token:http://127.0.0.1:4123")) fail("POST /send 401 must clear expired key");
+  h2.elements.get("auth-token").value = h2.expectedTok;
+  await h2.elements.get("auth-form").dispatch("submit", { preventDefault() {} });
+  if (h2.elements.get("auth-gate").hidden !== true) fail("valid re-auth after /send 401 must close auth-gate");
+
   // --- #171: improve-codebase-architecture/preview.mjs ---
   const PREVIEW = path.join(HERE, "skills", "improve-codebase-architecture", "preview.mjs");
   const sampleHtml = "<!doctype html><html><body><h1>Arch Preview</h1></body></html>\n";
@@ -1069,7 +1254,7 @@ async function runSuite() {
     fail("install-senju.sh --strict-ui-check should fail (exit 1) on external UI slop: " + slopStrictRes.stdout + slopStrictRes.stderr);
   }
 
-  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check)\n");
+  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check)\n");
 }
 
 let exitCode = 0;
