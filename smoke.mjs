@@ -1047,6 +1047,7 @@ async function runSuite() {
   };
   checkPack("ui-ux-best-practices", "ui-ux", 36, 9, ["sec-", "reg-", "form-", "state-", "a11y-", "layout-", "ptr-", "craft-"]);
   checkPack("motion-best-practices", "motion", 25, 6, ["perf-", "a11y-", "life-", "gpu-", "craft-", "api-", "test-"]);
+  checkPack("database-standards", "database", 11, 4, ["sqlite-", "pg-", "redis-", "sync-"]);
 
   // --- Creative UI/UX & Motion Studio Suite: scripts/ui-slop-check.mjs ---
   const SLOP_CHECK = path.join(HERE, "scripts", "ui-slop-check.mjs");
@@ -1211,7 +1212,9 @@ async function runSuite() {
     path.join("skills", "creative-ui-design", "okf-design-contract.md"),
     path.join("skills", "ui-ux-best-practices", "SKILL.md"),
     path.join("skills", "motion-best-practices", "SKILL.md"),
+    path.join("skills", "database-standards", "SKILL.md"),
     path.join("scripts", "ui-slop-check.mjs"),
+    path.join("scripts", "db-hygiene-check.mjs"),
   ]) {
     if (!fs.existsSync(path.join(installTarget, rel))) {
       fail("install-senju.sh --into did not copy " + rel);
@@ -1254,7 +1257,209 @@ async function runSuite() {
     fail("install-senju.sh --strict-ui-check should fail (exit 1) on external UI slop: " + slopStrictRes.stdout + slopStrictRes.stderr);
   }
 
-  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check)\n");
+  // --- Database Standards & scripts/db-hygiene-check.mjs ---
+  const DB_CHECK = path.join(HERE, "scripts", "db-hygiene-check.mjs");
+  const selfDb = spawnSync(node, [DB_CHECK, "--full-tree", "--repo", HERE], { encoding: "utf8" });
+  if (selfDb.status !== 0) {
+    fail("db-hygiene-check --full-tree failed on grill-with-senju: " + selfDb.stdout + "\n" + selfDb.stderr);
+  }
+
+  // 1) SQLite repo: SQLite hard violations caught + zero PG false positives
+  const sqliteRepo = path.join(tmpHome, "db-sqlite-repo");
+  fs.mkdirSync(path.join(sqliteRepo, "migrations"), { recursive: true });
+  const sgit = (args) =>
+    execFileSync("git", args, {
+      cwd: sqliteRepo,
+      encoding: "utf8",
+      env: { ...baseEnv, GIT_AUTHOR_NAME: "Smoke", GIT_AUTHOR_EMAIL: "smoke@example.invalid", GIT_COMMITTER_NAME: "Smoke", GIT_COMMITTER_EMAIL: "smoke@example.invalid" },
+    });
+  sgit(["init", "-b", "main"]);
+  fs.writeFileSync(path.join(sqliteRepo, "Cargo.toml"), '[package]\nname = "desk"\n[dependencies]\nrusqlite = "0.31"\n');
+  fs.writeFileSync(path.join(sqliteRepo, "package.json"), JSON.stringify({ dependencies: { "svg-loader": "1.0.0", "jpg-tool": "1.0.0" } }));
+  fs.writeFileSync(
+    path.join(sqliteRepo, "migrations", "002_add_col.sql"),
+    "PRAGMA foreign_keys = ON;\nCREATE INDEX idx_a ON notes(title);\nALTER TABLE notes ADD COLUMN body TEXT;\n"
+  );
+  sgit(["add", "."]);
+  sgit(["commit", "-m", "init sqlite"]);
+
+  const runDb = (repoDir, args) => spawnSync(node, [DB_CHECK, "--repo", repoDir, ...args], { encoding: "utf8" });
+  let dr = runDb(sqliteRepo, ["--full-tree", "--json"]);
+  if (dr.status !== 0) fail("SQLite repo must not trip PG rules: " + dr.stdout + dr.stderr);
+
+  const expectDbRule = (repoDir, filename, content, ruleId) => {
+    const full = path.join(repoDir, filename);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+    const res = runDb(repoDir, ["--json"]);
+    fs.unlinkSync(full);
+    if (res.status !== 1) fail(`expected exit 1 for ${ruleId} in ${filename}, got ${res.status}: ${res.stdout} ${res.stderr}`);
+    const parsed = JSON.parse(res.stdout);
+    if (!parsed.hardViolations.some((v) => v.rule === ruleId && v.file === filename)) {
+      fail(`expected rule ${ruleId} in ${filename}, got ${res.stdout}`);
+    }
+  };
+
+  expectDbRule(sqliteRepo, "migrations/bad_sync.sql", "pragma main.synchronous = off;\n", "sqlite-sync-off");
+  expectDbRule(sqliteRepo, "migrations/bad_fk.sql", "PRAGMA foreign_keys = OFF;\nDROP TABLE t;\n", "sqlite-fk-off-unrestored");
+  expectDbRule(sqliteRepo, "migrations/bad_del.sql", "DELETE FROM users RETURNING id;\n", "sql-unqualified-delete");
+
+  // Restored FK with foreign_key_check passes
+  fs.writeFileSync(
+    path.join(sqliteRepo, "migrations", "good_rebuild.sql"),
+    "PRAGMA foreign_keys = OFF;\nBEGIN IMMEDIATE;\nPRAGMA foreign_key_check;\nCOMMIT;\nPRAGMA foreign_keys = ON;\n"
+  );
+  if (runDb(sqliteRepo, []).status !== 0) fail("valid SQLite 12-step rebuild should pass");
+  fs.unlinkSync(path.join(sqliteRepo, "migrations", "good_rebuild.sql"));
+
+  // 2) PostgreSQL repo: locking/rewrite/destructive rules + baseline exemption + quoted '0' lock_timeout rejection
+  const pgRepo = path.join(tmpHome, "db-pg-repo");
+  fs.mkdirSync(path.join(pgRepo, "migrations"), { recursive: true });
+  fs.mkdirSync(path.join(pgRepo, "src"), { recursive: true });
+  const pgit = (args) =>
+    execFileSync("git", args, {
+      cwd: pgRepo,
+      encoding: "utf8",
+      env: { ...baseEnv, GIT_AUTHOR_NAME: "Smoke", GIT_AUTHOR_EMAIL: "smoke@example.invalid", GIT_COMMITTER_NAME: "Smoke", GIT_COMMITTER_EMAIL: "smoke@example.invalid" },
+    });
+  pgit(["init", "-b", "main"]);
+  fs.writeFileSync(path.join(pgRepo, "package.json"), JSON.stringify({ dependencies: { pg: "^8.11.0" } }));
+  fs.writeFileSync(
+    path.join(pgRepo, "migrations", "0001_init.sql"),
+    "CREATE EXTENSION IF NOT EXISTS pgcrypto;\nCREATE TABLE users (id UUID PRIMARY KEY, email TEXT);\nCREATE INDEX idx_users_email ON users (email);\nCREATE FUNCTION f(x INT) RETURNS INT LANGUAGE sql STRICT AS $$ SELECT x; $$;\n"
+  );
+  pgit(["add", "."]);
+  pgit(["commit", "-m", "init pg"]);
+  if (runDb(pgRepo, ["--full-tree"]).status !== 0) {
+    fail("PG baseline 0001_init.sql should pass: " + runDb(pgRepo, ["--full-tree"]).stdout);
+  }
+
+  expectDbRule(pgRepo, "migrations/0002_idx.sql", "CREATE INDEX idx_u ON users (email);\n", "pg-index-not-concurrent");
+  expectDbRule(pgRepo, "migrations/0002_drop_idx.sql", "DROP INDEX idx_u;\n", "pg-index-not-concurrent");
+  expectDbRule(pgRepo, "migrations/0002_zero_lt.sql", "SET lock_timeout = '0ms';\nALTER TABLE users ADD COLUMN bio TEXT;\n", "pg-alter-no-lock-timeout");
+  expectDbRule(
+    pgRepo,
+    "migrations/0002_multi_chk.sql",
+    "SET lock_timeout = '2s';\nALTER TABLE users ADD CONSTRAINT c1 CHECK (email IN ('a', 'b')) NOT VALID, ADD CONSTRAINT c2 CHECK (email <> '');\n",
+    "pg-constraint-not-valid"
+  );
+  expectDbRule(
+    pgRepo,
+    "migrations/0002_vol.sql",
+    "SET lock_timeout = '2s';\nALTER TABLE users ADD COLUMN tok UUID DEFAULT gen_random_uuid();\n",
+    "pg-volatile-default"
+  );
+  expectDbRule(pgRepo, "migrations/0002_drop.sql", "DROP TABLE users;\n", "pg-destructive-ddl");
+  expectDbRule(pgRepo, "migrations/0002_vac.sql", "VACUUM FULL users;\n", "pg-destructive-ddl");
+  expectDbRule(pgRepo, "src/lock.ts", "export const q = 'SELECT pg_advisory_lock(1)';\n", "pg-session-advisory-lock");
+
+  // Valid PG migration with composite FK NOT VALID, allow-destructive on preceding line, and non-zero lock_timeout passes
+  fs.writeFileSync(
+    path.join(pgRepo, "migrations", "0003_good.sql"),
+    [
+      "SET lock_timeout = '3s';",
+      "ALTER TABLE orders ADD CONSTRAINT fk_org_user FOREIGN KEY (org_id, user_id) REFERENCES users (org_id, id) NOT VALID;",
+      "-- db-hygiene:allow-destructive",
+      "DROP TABLE legacy_audit;",
+    ].join("\n") + "\n"
+  );
+  if (runDb(pgRepo, []).status !== 0) fail("valid PG migration should pass: " + runDb(pgRepo, []).stdout);
+  fs.unlinkSync(path.join(pgRepo, "migrations", "0003_good.sql"));
+
+  // 3) Redis rules, JS/TS `--` non-commenting, Python `#` comment masking, and test exclusion
+  expectDbRule(pgRepo, "src/cache.ts", 'export async function f(redis: any, n: number) { for (let i = n; i--; ) await redis.keys("*"); }\n', "redis-blocking-cmd");
+  expectDbRule(pgRepo, "src/flush.ts", "export const clear = (r: any) => r.flushAll();\n", "redis-blocking-cmd");
+  fs.writeFileSync(path.join(pgRepo, "src", "cache.test.ts"), 'redis.keys("*"); redis.flushall();\n');
+  fs.writeFileSync(path.join(pgRepo, "src", "ok.py"), '# redis.keys("*")\nx = 1\n');
+  if (runDb(pgRepo, []).status !== 0) fail("test file and Python comment should pass: " + runDb(pgRepo, []).stdout);
+  fs.unlinkSync(path.join(pgRepo, "src", "cache.test.ts"));
+  fs.unlinkSync(path.join(pgRepo, "src", "ok.py"));
+
+  // 4) Heuristic warning exits 0 with WARN
+  fs.writeFileSync(
+    path.join(pgRepo, "src", "sync_model.rs"),
+    "#[derive(Deserialize)]\n#[serde(default, deny_unknown_fields)]\nstruct SyncRec { schema_version: u32 }\n"
+  );
+  dr = runDb(pgRepo, ["--json"]);
+  if (dr.status !== 0 || !JSON.parse(dr.stdout).warnings.some((w) => w.rule === "sync-deny-unknown-fields")) {
+    fail("expected sync-deny-unknown-fields warning with exit 0: " + dr.stdout);
+  }
+  fs.unlinkSync(path.join(pgRepo, "src", "sync_model.rs"));
+
+  // 5) Fail-closed config, flag injection, symlink escapes, and skills/ vs src/skills/
+  const dbCfgFile = path.join(pgRepo, ".senju-db-check.json");
+  for (const rawCfg of [
+    "{bad",
+    JSON.stringify({ unknownKey: 1 }),
+    '{"__proto__": {"x": 1}}',
+    JSON.stringify({ dialect: "mysql" }),
+    JSON.stringify({ ignorePaths: ["../escape"] }),
+  ]) {
+    fs.writeFileSync(dbCfgFile, rawCfg);
+    if (runDb(pgRepo, []).status !== 2) fail("expected exit 2 for bad .senju-db-check.json: " + rawCfg);
+  }
+  fs.unlinkSync(dbCfgFile);
+  const extDbCfg = path.join(tmpHome, "ext-db-cfg.json");
+  fs.writeFileSync(extDbCfg, "{}");
+  fs.symlinkSync(extDbCfg, dbCfgFile);
+  if (runDb(pgRepo, []).status !== 2) fail("expected exit 2 for symlinked .senju-db-check.json");
+  fs.unlinkSync(dbCfgFile);
+  if (runDb(pgRepo, ["--diff", "--all"]).status !== 2) fail("expected exit 2 for flag-injection --diff --all");
+
+  const siblingEvil = path.join(tmpHome, "db-pg-repo-evil");
+  fs.mkdirSync(siblingEvil, { recursive: true });
+  fs.writeFileSync(path.join(siblingEvil, "leak.sql"), "PRAGMA synchronous = OFF;\n");
+  fs.symlinkSync(siblingEvil, path.join(pgRepo, "src", "evil-link"));
+  fs.mkdirSync(path.join(pgRepo, "skills", "vendored"), { recursive: true });
+  fs.writeFileSync(path.join(pgRepo, "skills", "vendored", "bad.sql"), "PRAGMA synchronous = OFF;\n");
+  if (runDb(pgRepo, ["--full-tree"]).status !== 0) fail("sibling symlink and repo-root skills/ should be skipped");
+  fs.unlinkSync(path.join(pgRepo, "src", "evil-link"));
+
+  fs.mkdirSync(path.join(pgRepo, "src", "skills"), { recursive: true });
+  fs.writeFileSync(path.join(pgRepo, "src", "skills", "bad.ts"), 'redis.keys("*");\n');
+  if (runDb(pgRepo, ["--full-tree"]).status !== 1) fail("nested src/skills/bad.ts must still be scanned");
+  fs.unlinkSync(path.join(pgRepo, "src", "skills", "bad.ts"));
+
+  // 6) --staged and --diff HEAD~1 with bracketed [id] path
+  const dbRouteDir = path.join(pgRepo, "src", "routes", "[id]");
+  fs.mkdirSync(dbRouteDir, { recursive: true });
+  const dbRouteFile = path.join(dbRouteDir, "cache.ts");
+  fs.writeFileSync(dbRouteFile, 'export const bad = (r: any) => r.keys("*");\n');
+  pgit(["add", "src/routes/[id]/cache.ts"]);
+  fs.writeFileSync(dbRouteFile, "export const ok = 1;\n");
+  dr = runDb(pgRepo, ["--staged", "--json"]);
+  if (dr.status !== 1 || !JSON.parse(dr.stdout).hardViolations.some((v) => v.rule === "redis-blocking-cmd")) {
+    fail("db-hygiene-check --staged failed on [id] index blob: " + dr.stdout + dr.stderr);
+  }
+  pgit(["commit", "-m", "add bad cache route"]);
+  fs.writeFileSync(dbRouteFile, "export const ok = 1;\n");
+  dr = runDb(pgRepo, ["--diff", "HEAD~1", "--json"]);
+  if (dr.status !== 1 || !JSON.parse(dr.stdout).hardViolations.some((v) => v.rule === "redis-blocking-cmd")) {
+    fail("db-hygiene-check --diff HEAD~1 failed on committed blob: " + dr.stdout + dr.stderr);
+  }
+
+  // 7) Installer --into warns (exit 0) by default on target DB violation, fails (exit 1) with --strict-db-check
+  const dbTarget = path.join(tmpHome, "db-install-target");
+  fs.mkdirSync(path.join(dbTarget, "src"), { recursive: true });
+  fs.writeFileSync(path.join(dbTarget, "src", "bad.sql"), "PRAGMA synchronous = OFF;\n");
+  const dbWarnRes = spawnSync(
+    path.join(HERE, "install-senju.sh"),
+    ["--into", dbTarget],
+    { env: installEnv, encoding: "utf8" }
+  );
+  if (dbWarnRes.status !== 0 || !dbWarnRes.stdout.includes("warn  db-hygiene-check")) {
+    fail("install-senju.sh --into should warn (exit 0) on external DB violation: " + dbWarnRes.stdout + dbWarnRes.stderr);
+  }
+  const dbStrictRes = spawnSync(
+    path.join(HERE, "install-senju.sh"),
+    ["--strict-db-check", "--into", dbTarget],
+    { env: installEnv, encoding: "utf8" }
+  );
+  if (dbStrictRes.status !== 1 || !dbStrictRes.stdout.includes("fail  db-hygiene-check")) {
+    fail("install-senju.sh --strict-db-check should fail (exit 1) on external DB violation: " + dbStrictRes.stdout + dbStrictRes.stderr);
+  }
+
+  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check, database-standards, db-hygiene-check)\n");
 }
 
 let exitCode = 0;

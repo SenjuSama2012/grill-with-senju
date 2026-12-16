@@ -26,6 +26,7 @@ This directory combines pinned upstream skills from [mattpocock/skills](https://
 | `ui-ux-best-practices/` | UI/UX floor: core style guide (`ui-ux/idiomatic-ui-ux.md`), 36 rules across 8 prefixes, and 9 Hard No-Go bans covering client XSS/SVG/URLs, font privacy, paste/zoom/focus a11y, and interactive states. |
 | `motion-best-practices/` | Motion & GPU floor: core guide (`motion/idiomatic-motion.md`), 25 rules across 7 prefixes, and 6 Hard No-Go bans covering compositor-only properties, `transition: all`, rAF/GSAP/WebGL cleanup, vestibular safety, and `will-change`. |
 | `security-standards/` | Stack-agnostic security, privacy, AI-agent/MCP, supply-chain, and hardening rubric loaded across Touchpoint 1, Goldfish Hostile audits, implementation, and `code-review`. |
+| `database-standards/` | Persistence floor & rubric: core guide (`database/idiomatic-database.md`), 11 prefix-indexed rules (`sqlite-`, `pg-`, `redis-`, `sync-`), 10 Hard No-Go bans, and Hard Failures vs. Non-Blocking split paired with `scripts/db-hygiene-check.mjs`. |
 | `desktop-os-nuances/` | Opt-in desktop OS hardening & runtime nuances for Tauri, Electron, WebKitGTK, Wayland, Windows WebView2, NVIDIA DMA-BUF, and OS file watchers. |
 | `public-release/` | Stack-agnostic playbook for pre-open-source sanitization, two-clone clean-history GitHub publishing, release hardening, and leak incident response. |
 | `research-pack/` | Publishes the external research-pack directory schema (`{date}-{slug}/round-N`) without committing filled packs into product repos. |
