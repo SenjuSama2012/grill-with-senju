@@ -880,6 +880,23 @@ async function runSuite() {
   if (h2.elements.get("auth-gate").hidden !== true) fail("reload with valid stored key must not show auth-gate");
   if (h2.elements.get("topic").textContent !== "Hermes Card Test") fail("reload with valid stored key must render state");
 
+  // 3) Mid-session POST /send 401 opens auth-gate, clears stale token, and restores focus to #send on unlock.
+  h2.elements.get("body").dispatch("click", {
+    target: {
+      id: "",
+      closest(sel) { return sel === ".opt" ? { getAttribute(k) { return k === "data-opt" ? "A" : null; } } : null; },
+    },
+  });
+  h2.storageMap.set("grill_token:http://127.0.0.1:4123", "expired-key");
+  const sendBtn = h2.elements.get("send");
+  sendBtn.focused = false;
+  await sendBtn.onclick();
+  if (h2.elements.get("auth-gate").hidden !== false) fail("POST /send 401 must open auth-gate");
+  if (h2.storageMap.has("grill_token:http://127.0.0.1:4123")) fail("POST /send 401 must clear expired key");
+  h2.elements.get("auth-token").value = h2.expectedTok;
+  await h2.elements.get("auth-form").dispatch("submit", { preventDefault() {} });
+  if (h2.elements.get("auth-gate").hidden !== true) fail("valid re-auth after /send 401 must close auth-gate");
+
   // --- #171: improve-codebase-architecture/preview.mjs ---
   const PREVIEW = path.join(HERE, "skills", "improve-codebase-architecture", "preview.mjs");
   const sampleHtml = "<!doctype html><html><body><h1>Arch Preview</h1></body></html>\n";

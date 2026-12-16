@@ -288,6 +288,9 @@
   #auth-gate[hidden] { display: none; }
   .auth-card {
     width: min(460px, 100%);
+    max-height: 85vh;
+    max-height: 85dvh;
+    overflow-y: auto;
     background: var(--panel);
     border: 1px solid var(--rule);
     border-radius: 10px;
@@ -1045,6 +1048,7 @@
   var authError = "";
   var authSubmitting = false;
   var authHasFocused = false;
+  var authReturnFocus = null;
 
   function getSessionToken() {
     try { return sessionStorage.getItem(tokenStorageKey) || ""; } catch (e) { return ""; }
@@ -1056,6 +1060,15 @@
 
   function clearSessionToken() {
     try { sessionStorage.removeItem(tokenStorageKey); } catch (e) {}
+  }
+
+  function setReveal(showing) {
+    var input = $("auth-token");
+    var btn = $("auth-reveal");
+    input.type = showing ? "text" : "password";
+    btn.setAttribute("aria-pressed", showing ? "true" : "false");
+    btn.setAttribute("aria-label", showing ? "Hide session key" : "Show session key");
+    btn.textContent = showing ? "Hide" : "Show";
   }
 
   function renderAuthGate() {
@@ -1080,6 +1093,15 @@
   }
 
   function openAuthGate(message) {
+    if (!authRequired) {
+      var active = document.activeElement;
+      var gate = $("auth-gate");
+      if (active && active !== document.body && (!gate || !gate.contains || !gate.contains(active))) {
+        authReturnFocus = active;
+      } else {
+        authReturnFocus = null;
+      }
+    }
     authRequired = true;
     if (typeof message === "string" && message) {
       authError = message;
@@ -1088,29 +1110,23 @@
   }
 
   function closeAuthGate() {
+    var restore = authReturnFocus;
     authRequired = false;
     authError = "";
     authSubmitting = false;
     authHasFocused = false;
-    var input = $("auth-token");
-    input.value = "";
-    input.type = "password";
-    var revealBtn = $("auth-reveal");
-    revealBtn.setAttribute("aria-pressed", "false");
-    revealBtn.setAttribute("aria-label", "Show session key");
-    revealBtn.textContent = "Show";
+    authReturnFocus = null;
+    $("auth-token").value = "";
+    setReveal(false);
     renderAuthGate();
+    if (restore && typeof restore.focus === "function") {
+      try { restore.focus(); } catch (e) {}
+    }
   }
 
   $("auth-reveal").addEventListener("click", function () {
-    var input = $("auth-token");
-    var showing = input.type === "text";
-    input.type = showing ? "password" : "text";
-    var btn = $("auth-reveal");
-    btn.setAttribute("aria-pressed", showing ? "false" : "true");
-    btn.setAttribute("aria-label", showing ? "Show session key" : "Hide session key");
-    btn.textContent = showing ? "Show" : "Hide";
-    input.focus();
+    setReveal($("auth-token").type !== "text");
+    $("auth-token").focus();
   });
 
   $("auth-form").addEventListener("submit", async function (e) {
@@ -1145,13 +1161,14 @@
         throw new Error("Server returned HTTP " + res.status);
       }
       var text = await res.text();
+      var parsed = JSON.parse(text);
       setSessionToken(entered);
       lastOk = Date.now();
       gone = false;
       sendError = "";
       closeAuthGate();
       lastStateJson = text;
-      S = JSON.parse(text);
+      S = parsed;
       render();
     } catch (err) {
       authSubmitting = false;
