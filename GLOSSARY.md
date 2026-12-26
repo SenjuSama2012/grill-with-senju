@@ -73,3 +73,23 @@ A multi-release zero-downtime schema migration discipline (add nullable column o
 ## Deterministic DB Hygiene Gate
 A zero-dependency local scanner (`scripts/db-hygiene-check.mjs`) that checks staged, diffed, or full-tree SQL, migration, and persistence files for unambiguous, dialect-aware Hard No-Go violations at zero LLM token cost, failing closed on confirmed breaches while emitting non-blocking warnings for softer heuristics.
 - **Avoid:** SQL parser replacement, blind regex linter
+
+## Fuzz Gate
+An optional, stack-agnostic post-build and pre-release exploratory verification skill (`skills/fuzz-gate/`) combining multi-persona adversarial testing, honest longitudinal scoring, paired codebase truth-checking, and permanent regression lock-in.
+- **Avoid:** unit test replacement, hardcoded desktop script
+
+## Fuzz Tier
+One of three stack-neutral execution modes—Tier 1 (Dev-Server / Browser Preview), Tier 2 (Sandboxed Native Compiled Binary), or Tier 3 (Headless CLI / API / Protocol)—loaded selectively under `skills/fuzz-gate/tiers/` so agents pay zero token cost for unused stacks.
+- **Avoid:** distro-specific mode, single-platform harness
+
+## Deep Fuzz Rubric
+A repo-local living contract (`docs/agents/deep-fuzz-rubric.md`) scaffolded from a stack-neutral template defining that project's adversarial personas, hard pass bars, execution cadences, and evolving Feature Scenario Registry.
+- **Avoid:** static checklist, app-specific rules in public pack
+
+## Fuzz Scorecard
+A repo-local longitudinal ledger (`docs/FUZZ-SCORECARD.md`) recording honest `0–10` persona/surface scores, stability metrics, commit SHAs, and remediation outcomes across milestones using synthetic-only, leak-checked data.
+- **Avoid:** vanity score, raw crash dump folder
+
+## BYO Fuzz Runner
+An optional, user-owned machine-local native sandbox runner resolved via `SENJU_FUZZ_RUNNER` or an untracked user config pointer (`~/.config/grill-with-senju/fuzz-runner`), never referenced from tracked repository files, keeping OS-specific window-manager or sandbox scripts cleanly outside the public pack.
+- **Avoid:** committed host script, hardcoded `$HOME` path

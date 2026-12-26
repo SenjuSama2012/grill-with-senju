@@ -16,7 +16,7 @@
     </a>
     <img src="https://img.shields.io/badge/node-20%2B-339933.svg?logo=node.js&logoColor=white" alt="Node 20+" />
     <img src="https://img.shields.io/badge/dependencies-zero-8B1E24.svg" alt="Zero Dependencies" />
-    <img src="https://img.shields.io/badge/skills-37-1E1E24.svg" alt="37 Skills" />
+    <img src="https://img.shields.io/badge/skills-38-1E1E24.svg" alt="38 Skills" />
     <a href="https://github.com/SenjuSama2012/grill-with-senju/wiki">
       <img src="https://img.shields.io/badge/docs-Wiki-C8A24A.svg" alt="Wiki" />
     </a>
@@ -33,7 +33,7 @@
 
 AI coding agents are like ridiculously fast contractors: if you wave your hands and say *"build me a deck,"* they will happily start hammering before asking where the door is.
 
-**Grill with Senju** is a portable playbook of **37 AI skills** that flips the script:
+**Grill with Senju** is a portable playbook of **38 AI skills** that flips the script:
 
 1. **First, the AI interviews *you*.** It asks sharp, structured questions in both chat and a clean local browser Card UI until the plan is crystal clear — zero code written yet.
 2. **Next, three skeptical AIs try to break the plan.** Three fresh, isolated reviewers (*Naive*, *Skeptic*, and *Hostile*) read the spec cold with zero memory of your chat and catch blind spots before a single line of code is written.
@@ -75,7 +75,7 @@ git clone https://github.com/SenjuSama2012/grill-with-senju.git
 cd grill-with-senju
 ```
 
-Install all 37 skills, helper scripts, leak-check, UI slop & DB hygiene gates, and cross-agent rules (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`) into any project:
+Install all 38 skills, helper scripts, leak-check, UI slop & DB hygiene gates, and cross-agent rules (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`) into any project:
 
 ```sh
 ./install-senju.sh --into /path/to/your-project
@@ -108,16 +108,16 @@ Once installed in a new project, run `setup-matt-pocock-skills` once to scaffold
 
 <br />
 
-## What's Inside *(37 Auto-Discoverable Skills)*
+## What's Inside *(38 Auto-Discoverable Skills)*
 
 Every skill auto-discovers across **Antigravity**, **Claude Code**, and **Cursor**. See [`skills/README.md`](skills/README.md) or the **[Skills Catalog Wiki](https://github.com/SenjuSama2012/grill-with-senju/wiki/Skills-Catalog)** for the full breakdown.
 
-### Senju Orchestration, Verification & Quality Floors *(20)*
+### Senju Orchestration, Verification & Quality Floors *(21)*
 
 | Area | Skills |
 | :--- | :--- |
 | **Workflow & Card UI** | `grill-with-senju`, `grill-with-docs`, `grill-with-ui`, `skill-tool`, `research-pack` |
-| **Adversarial Review & Delivery** | `goldfish`, `issue-runner`, `commit-push-pr`, `retro`, `public-release` |
+| **Adversarial Review & Delivery** | `goldfish`, `fuzz-gate`, `issue-runner`, `commit-push-pr`, `retro`, `public-release` |
 | **Creative UI, Motion & Hardening** | `creative-ui-design`, `ui-ux-standards`, `ui-ux-best-practices`, `motion-best-practices`, `security-standards`, `desktop-os-nuances` |
 | **Language & Persistence Quality Floors** | `rust-best-practices`, `typescript-best-practices`, `react-best-practices`, `database-standards` |
 
@@ -130,7 +130,7 @@ Every skill auto-discovers across **Antigravity**, **Claude Code**, and **Cursor
 ## Built-In Safety & Delivery
 
 - **Local-Only Card UI:** `grill-with-ui` binds strictly to `127.0.0.1` with per-session CSRF tokens, `0700` session folders, and optional OpenUI A/B/C layout previews.
-- **Fail-Closed Leak, UI Slop & DB Hygiene Gates:** `scripts/pre-push-leak-check.mjs` blocks accidental secrets, personal emails, or homelab IPs before they leave your machine; `scripts/ui-slop-check.mjs` catches mechanical UI/UX and motion Hard No-Go violations deterministically; and `scripts/db-hygiene-check.mjs` catches dialect-aware SQLite, PostgreSQL, Redis, and sync/outbox Hard No-Go violations (`PRAGMA synchronous=OFF`, non-`CONCURRENTLY` live indexes, missing `lock_timeout`, `KEYS *`/`FLUSHALL`) with zero LLM tokens.
+- **Fail-Closed Leak, UI Slop & DB Hygiene Gates:** `scripts/pre-push-leak-check.mjs` blocks accidental secrets, personal emails, or homelab IPs before they leave your machine; `scripts/ui-slop-check.mjs` catches mechanical UI/UX and motion Hard No-Go violations deterministically; and `scripts/db-hygiene-check.mjs` catches dialect-aware SQLite, PostgreSQL, Redis, and sync/outbox Hard No-Go violations (`PRAGMA synchronous=OFF`, non-`CONCURRENTLY` live indexes, missing `lock_timeout`, `KEYS *`/`FLUSHALL`) with zero LLM tokens. For major milestones, optional `skills/fuzz-gate/` adds stack-agnostic exploratory fuzzing, calibrated `0–10` scorecards, and permanent regression lock-in (supporting an optional user-owned BYO native runner via `SENJU_FUZZ_RUNNER`).
 - **AI Co-Author Attribution:** Every AI-assisted commit carries a `Co-Authored-By:` trailer so Forgejo and GitHub credit the models that helped build it.
 - **Forgejo + GitHub Native:** Works seamlessly with self-hosted Forgejo (dynamic host resolution, zero hardcoded IPs) and GitHub (`gh` CLI), including 1-to-1 Push Mirrors and clean-history public releases.
 
@@ -145,7 +145,7 @@ Deep-dive guides live in the **[Project Wiki](https://github.com/SenjuSama2012/g
 - **[Home](https://github.com/SenjuSama2012/grill-with-senju/wiki)** — Plain-English overview and quick navigation
 - **[How the 3-Touchpoint Cycle Works](https://github.com/SenjuSama2012/grill-with-senju/wiki/How-The-3-Touchpoint-Cycle-Works)** — Step-by-step walkthrough from idea to merged PR
 - **[Card UI Guide](https://github.com/SenjuSama2012/grill-with-senju/wiki/Card-UI-Guide)** — `grill-with-ui` CLI commands, session files, and OpenUI previews
-- **[Skills Catalog](https://github.com/SenjuSama2012/grill-with-senju/wiki/Skills-Catalog)** — What all 37 skills do and when they run
+- **[Skills Catalog](https://github.com/SenjuSama2012/grill-with-senju/wiki/Skills-Catalog)** — What all 38 skills do and when they run
 - **[Forgejo & GitHub Setup](https://github.com/SenjuSama2012/grill-with-senju/wiki/Forgejo-and-GitHub-Setup)** — Self-hosted Forgejo, 1-to-1 Push Mirrors, leak gates, and `Co-Authored-By:` trailers
 
 <details>
@@ -168,7 +168,7 @@ grill-with-senju/
     pre-push-leak-check.mjs Zero-dependency secret/PII pre-push & full-tree leak gate
     ui-slop-check.mjs       Zero-dependency deterministic UI/UX & motion Hard No-Go gate
     db-hygiene-check.mjs    Zero-dependency dialect-aware SQLite/PG/Redis/sync Hard No-Go gate
-  skills/                   37 skills (17 Pocock v1.3.2 + 20 Senju/local skills)
+  skills/                   38 skills (17 Pocock v1.3.2 + 21 Senju/local skills)
 ```
 
 </details>

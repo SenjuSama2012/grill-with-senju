@@ -15,6 +15,7 @@ This directory combines pinned upstream skills from [mattpocock/skills](https://
 | `grill-with-docs/` | Single-session design interview on the Card UI (`grilling` + `domain-modeling` → spec → `goldfish`). |
 | `grill-with-ui/` | Local browser Card UI transport (`page.html`, `server.mjs`, `monitor.mjs`, lazy `assets/openui-preview.bundle.js`) with `wait`, `stop`, `list`, `patch`, `pending`, `url`, and decoupled OpenUI A/B/C layout previews. |
 | `goldfish/` | Token-capped spec verification gate (3 isolated read-only subagents, max 2 rounds, auto-fix + Forgejo/GitHub `goldfish-followup` filing + batched Hand-Back). |
+| `fuzz-gate/` | Optional, stack- and OS-agnostic exploratory fuzzing gate (selective `tiers/`, rubric/scorecard templates, fail-closed `byo-runner-contract.md`, calibrated `0–10` scoring, regression lock-in, and `fuzz-followup` filing). |
 | `commit-push-pr/` | Explicit Forgejo or GitHub push, PR creation, `pr` body + `## Follow-Up Issues` attachment. |
 | `issue-runner/` | Pull & severity-rank open Forgejo/GitHub issues, let the user pick one, and route into Fast Track or Design Track through to a `Closes #<n>` PR. |
 | `skill-tool/` | Host helper for `node scripts/skill-tool.mjs <name>` (echoes `SKILL.md` path and body). |

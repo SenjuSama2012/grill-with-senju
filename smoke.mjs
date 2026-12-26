@@ -1459,7 +1459,208 @@ async function runSuite() {
     fail("install-senju.sh --strict-db-check should fail (exit 1) on external DB violation: " + dbStrictRes.stdout + dbStrictRes.stderr);
   }
 
-  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check, database-standards, db-hygiene-check)\n");
+  // --- fuzz-gate skill pack, contract invariants, LEAK_CHECK, extracted BYO resolver & installTarget parity ---
+  const fuzzDir = path.join(HERE, "skills", "fuzz-gate");
+  const fuzzFiles = [
+    "SKILL.md",
+    "byo-runner-contract.md",
+    path.join("tiers", "web-browser.md"),
+    path.join("tiers", "desktop-native.md"),
+    path.join("tiers", "cli-api.md"),
+    path.join("templates", "deep-fuzz-rubric.template.md"),
+    path.join("templates", "fuzz-scorecard.template.md"),
+  ];
+  for (const rel of fuzzFiles) {
+    const abs = path.join(fuzzDir, rel);
+    if (!fs.existsSync(abs) || fs.statSync(abs).size === 0) {
+      fail("missing or empty skills/fuzz-gate/" + rel);
+    }
+  }
+  const fuzzSkillMd = fs.readFileSync(path.join(fuzzDir, "SKILL.md"), "utf8");
+  if (!/^---[\s\S]*?^name:\s*fuzz-gate\s*$/m.test(fuzzSkillMd)) {
+    fail("skills/fuzz-gate/SKILL.md missing valid frontmatter name: fuzz-gate");
+  }
+  for (const needle of [
+    "web-browser.md",
+    "desktop-native.md",
+    "cli-api.md",
+    "`4` max Tier 1",
+    "`8` max Tier 2",
+    "`1–4` visible sandboxed windows",
+    "[PROD]",
+    "[PREVIEW-ONLY]",
+    "max 1 fix sweep",
+    "1 targeted re-verify",
+    "fuzz-followup",
+  ]) {
+    if (!fuzzSkillMd.toLowerCase().includes(needle.toLowerCase())) {
+      fail("skills/fuzz-gate/SKILL.md missing contract term: " + needle);
+    }
+  }
+  const byoDoc = fs.readFileSync(path.join(fuzzDir, "byo-runner-contract.md"), "utf8");
+  for (const needle of [
+    "SENJU_FUZZ_RUNNER",
+    "~/.config/grill-with-senju/fuzz-runner",
+    "4096",
+    "non-symlink",
+    "0o022",
+    "stop",
+    "driverUrl",
+    "16 KiB",
+    "untrusted context fence",
+    'redirect: "error"',
+  ]) {
+    if (!byoDoc.includes(needle)) {
+      fail("skills/fuzz-gate/byo-runner-contract.md missing contract term: " + needle);
+    }
+  }
+
+  // Invoke existing LEAK_CHECK across the full tree (no duplicated regexes)
+  const fullLeakRes = spawnSync(node, [LEAK_CHECK, "--full-tree", "--repo", HERE], { encoding: "utf8" });
+  if (fullLeakRes.status !== 0) {
+    fail("pre-push-leak-check --full-tree failed on grill-with-senju: " + fullLeakRes.stdout + "\n" + fullLeakRes.stderr);
+  }
+
+  // Extract canonical CommonJS resolver block directly from byo-runner-contract.md and test via node -e
+  const resolverMatch = byoDoc.match(
+    /<!--\s*byo-resolver:start\s*-->[\s\S]*?```js\r?\n([\s\S]*?)\r?\n```[\s\S]*?<!--\s*byo-resolver:end\s*-->/
+  );
+  if (!resolverMatch) {
+    fail("byo-runner-contract.md missing extractable <!-- byo-resolver:start --> ```js block");
+  }
+  const resolverCode = resolverMatch[1];
+  const fuzzHome = path.join(tmpHome, "fuzz-byo-home");
+  const fuzzCfgDir = path.join(fuzzHome, ".config", "grill-with-senju");
+  const fuzzCfgFile = path.join(fuzzCfgDir, "fuzz-runner");
+  const fuzzBinDir = path.join(fuzzHome, "runners");
+  fs.mkdirSync(fuzzCfgDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(fuzzBinDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(path.join(fuzzHome, ".ssh"), { recursive: true, mode: 0o700 });
+  const runResolver = (extraEnv = {}) => {
+    const env = { ...baseEnv, HOME: fuzzHome };
+    delete env.SENJU_FUZZ_RUNNER;
+    for (const [k, v] of Object.entries(extraEnv)) {
+      if (v === undefined) delete env[k];
+      else env[k] = v;
+    }
+    const r = spawnSync(node, ["-e", resolverCode], { env, encoding: "utf8" });
+    let json = null;
+    try {
+      json = JSON.parse(r.stdout.trim());
+    } catch {
+      fail("byo-resolver did not emit valid single JSON on stdout: status=" + r.status + " out=" + JSON.stringify(r.stdout) + " err=" + JSON.stringify(r.stderr));
+    }
+    if (json && typeof json.reason === "string" && json.reason.includes(fuzzHome)) {
+      fail("byo-resolver failed to redact HOME in reason: " + json.reason);
+    }
+    return { status: r.status, json, stderr: r.stderr };
+  };
+
+  // Unconfigured (unset, empty HOME, and whitespace env, missing config)
+  let rr = runResolver();
+  if (rr.status !== 0 || rr.json.status !== "unconfigured") fail("byo-resolver unset expected unconfigured: " + JSON.stringify(rr));
+  rr = runResolver({ HOME: "" });
+  if (rr.status !== 0 || rr.json.status !== "unconfigured") fail("byo-resolver empty HOME expected unconfigured: " + JSON.stringify(rr));
+  rr = runResolver({ SENJU_FUZZ_RUNNER: "   \t  " });
+  if (rr.status !== 0 || rr.json.status !== "unconfigured") fail("byo-resolver whitespace env expected unconfigured: " + JSON.stringify(rr));
+
+  // Valid .mjs (even with +x), .cjs, and non-JS executable
+  const mjsRunner = path.join(fuzzBinDir, "runner.mjs");
+  const cjsRunner = path.join(fuzzBinDir, "runner.cjs");
+  const binRunner = path.join(fuzzBinDir, "runner-bin");
+  fs.writeFileSync(mjsRunner, "// ok\n", { mode: 0o700 });
+  fs.writeFileSync(cjsRunner, "// ok\n", { mode: 0o600 });
+  fs.writeFileSync(binRunner, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  rr = runResolver({ SENJU_FUZZ_RUNNER: mjsRunner });
+  if (rr.status !== 0 || rr.json.status !== "ok" || rr.json.invokeWith !== "node") {
+    fail("byo-resolver .mjs (+x) expected ok/node: " + JSON.stringify(rr));
+  }
+  rr = runResolver({ SENJU_FUZZ_RUNNER: cjsRunner });
+  if (rr.status !== 0 || rr.json.status !== "ok" || rr.json.invokeWith !== "node") {
+    fail("byo-resolver .cjs expected ok/node: " + JSON.stringify(rr));
+  }
+  rr = runResolver({ SENJU_FUZZ_RUNNER: binRunner });
+  if (rr.status !== 0 || rr.json.status !== "ok" || rr.json.invokeWith !== "direct") {
+    fail("byo-resolver executable expected ok/direct: " + JSON.stringify(rr));
+  }
+
+  // Valid pointer via ~/.config/grill-with-senju/fuzz-runner with # comments
+  fs.writeFileSync(fuzzCfgFile, `# user runner\n\n${mjsRunner}\n`, { mode: 0o600 });
+  rr = runResolver();
+  if (rr.status !== 0 || rr.json.status !== "ok" || rr.json.invokeWith !== "node") {
+    fail("byo-resolver config pointer expected ok/node: " + JSON.stringify(rr));
+  }
+
+  // Invalid explicit env var MUST NOT fall back to valid config file
+  rr = runResolver({ SENJU_FUZZ_RUNNER: path.join(fuzzBinDir, "does-not-exist.mjs") });
+  if (rr.status !== 1 || rr.json.status !== "invalid") {
+    fail("byo-resolver invalid explicit env must fail closed with no fallback: " + JSON.stringify(rr));
+  }
+
+  // Relative pointer, metacharacter/whitespace, missing file, symlink target, writable runner, forbidden prefixes
+  const symRunner = path.join(fuzzBinDir, "sym-runner.mjs");
+  fs.symlinkSync(mjsRunner, symRunner);
+  const writableRunner = path.join(fuzzBinDir, "writable.mjs");
+  fs.writeFileSync(writableRunner, "// bad\n", { mode: 0o600 });
+  fs.chmodSync(writableRunner, 0o666);
+  const sshRunner = path.join(fuzzHome, ".ssh", "runner.mjs");
+  fs.writeFileSync(sshRunner, "// bad\n", { mode: 0o600 });
+  const cfgRunner = path.join(fuzzHome, ".config", "runner.mjs");
+  fs.writeFileSync(cfgRunner, "// bad\n", { mode: 0o600 });
+  for (const [label, val] of [
+    ["relative", "runner.mjs"],
+    ["metachar", `${mjsRunner};id`],
+    ["whitespace", `${mjsRunner} --flag`],
+    ["missing", path.join(fuzzBinDir, "missing.mjs")],
+    ["symlink-target", symRunner],
+    ["writable-runner", writableRunner],
+    ["forbidden-ssh", sshRunner],
+    ["forbidden-etc", "/etc/passwd"],
+    ["forbidden-config", cfgRunner],
+  ]) {
+    rr = runResolver({ SENJU_FUZZ_RUNNER: val });
+    if (rr.status !== 1 || rr.json.status !== "invalid") {
+      fail(`byo-resolver case '${label}' expected exit 1 invalid, got: ` + JSON.stringify(rr));
+    }
+  }
+
+  // Group/world-writable config file, oversized config file, symlinked config file
+  fs.chmodSync(fuzzCfgFile, 0o666);
+  rr = runResolver();
+  if (rr.status !== 1 || rr.json.status !== "invalid") fail("byo-resolver writable config expected invalid: " + JSON.stringify(rr));
+  fs.chmodSync(fuzzCfgFile, 0o600);
+  fs.writeFileSync(fuzzCfgFile, "# " + "x".repeat(4100) + "\n" + mjsRunner + "\n", { mode: 0o600 });
+  rr = runResolver();
+  if (rr.status !== 1 || rr.json.status !== "invalid") fail("byo-resolver oversized config expected invalid: " + JSON.stringify(rr));
+  fs.rmSync(fuzzCfgFile);
+  fs.symlinkSync(mjsRunner, fuzzCfgFile);
+  rr = runResolver();
+  if (rr.status !== 1 || rr.json.status !== "invalid") fail("byo-resolver symlinked config expected invalid: " + JSON.stringify(rr));
+
+  // Verify existing installTarget reused for fuzz-gate files, symlinks & cross-agent rule parity
+  for (const rel of fuzzFiles) {
+    if (!fs.existsSync(path.join(installTarget, "skills", "fuzz-gate", rel))) {
+      fail("install-senju.sh --into did not copy skills/fuzz-gate/" + rel);
+    }
+  }
+  for (const agent of [".agents", ".cursor", ".claude"]) {
+    const link = path.join(installTarget, agent, "skills", "fuzz-gate");
+    if (!fs.lstatSync(link).isSymbolicLink() || !fs.existsSync(path.join(link, "SKILL.md"))) {
+      fail(`install-senju.sh --into missing valid symlink at ${agent}/skills/fuzz-gate`);
+    }
+  }
+  const targetCursor = fs.readFileSync(path.join(installTarget, ".cursor", "rules", "senju-chat.mdc"), "utf8");
+  for (const [label, content] of [
+    ["AGENTS.md", targetAgents],
+    ["CLAUDE.md", targetClaude],
+    [".cursor/rules/senju-chat.mdc", targetCursor],
+  ]) {
+    if (!content.includes("skills/fuzz-gate/SKILL.md") || !content.includes("fuzz-followup")) {
+      fail(`install-senju.sh --into ${label} missing fuzz-gate/fuzz-followup rules`);
+    }
+  }
+
+  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check, database-standards, db-hygiene-check, fuzz-gate)\n");
 }
 
 let exitCode = 0;
