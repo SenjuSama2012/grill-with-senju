@@ -113,6 +113,7 @@ Pass all filed `#<n>` numbers forward to `commit-push-pr` for `## Follow-Up Issu
 
 - Security, XSS, SSRF, CSP, and symlink/archive checklists → `skills/security-standards/SKILL.md`
 - Database, SQL, backup/WAL (`VACUUM INTO` / Online Backup API), and sync hygiene → `skills/database-standards/SKILL.md` + `scripts/db-hygiene-check.mjs`
+- MCP wire-handshake, cross-provider JSON Schema portability, and `tools/call` contract hygiene → `skills/mcp-standards/SKILL.md`
 - UI/UX contrast, keyboard, focus, and a11y rubrics → `skills/ui-ux-standards/SKILL.md` + `skills/ui-ux-best-practices/SKILL.md` + `scripts/ui-slop-check.mjs`
 - Desktop OS runtime traps → `skills/desktop-os-nuances/SKILL.md`
 - Single-pass PR code review → `skills/code-review/SKILL.md`

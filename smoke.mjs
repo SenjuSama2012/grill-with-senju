@@ -1048,6 +1048,7 @@ async function runSuite() {
   checkPack("ui-ux-best-practices", "ui-ux", 36, 9, ["sec-", "reg-", "form-", "state-", "a11y-", "layout-", "ptr-", "craft-"]);
   checkPack("motion-best-practices", "motion", 25, 6, ["perf-", "a11y-", "life-", "gpu-", "craft-", "api-", "test-"]);
   checkPack("database-standards", "database", 11, 4, ["sqlite-", "pg-", "redis-", "sync-"]);
+  checkPack("mcp-standards", "mcp", 10, 4, ["protocol-", "schema-", "ergonomics-", "security-"]);
 
   // --- Creative UI/UX & Motion Studio Suite: scripts/ui-slop-check.mjs ---
   const SLOP_CHECK = path.join(HERE, "scripts", "ui-slop-check.mjs");
@@ -1660,7 +1661,40 @@ async function runSuite() {
     }
   }
 
-  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check, database-standards, db-hygiene-check, fuzz-gate)\n");
+  // --- MCP Standards pack copy, symlink & cross-agent rule parity ---
+  const mcpPackDir = path.join(HERE, "skills", "mcp-standards");
+  const mcpRelFiles = [
+    "SKILL.md",
+    path.join("mcp", "idiomatic-mcp.md"),
+    ...fs.readdirSync(path.join(mcpPackDir, "mcp", "rules"))
+      .filter((f) => f.endsWith(".md"))
+      .map((f) => path.join("mcp", "rules", f)),
+    ...fs.readdirSync(path.join(mcpPackDir, "mcp", "restricted"))
+      .filter((f) => f.endsWith(".md"))
+      .map((f) => path.join("mcp", "restricted", f)),
+  ];
+  for (const rel of mcpRelFiles) {
+    if (!fs.existsSync(path.join(installTarget, "skills", "mcp-standards", rel))) {
+      fail("install-senju.sh --into did not copy skills/mcp-standards/" + rel);
+    }
+  }
+  for (const agent of [".agents", ".cursor", ".claude"]) {
+    const link = path.join(installTarget, agent, "skills", "mcp-standards");
+    if (!fs.lstatSync(link).isSymbolicLink() || !fs.existsSync(path.join(link, "SKILL.md"))) {
+      fail(`install-senju.sh --into missing valid symlink at ${agent}/skills/mcp-standards`);
+    }
+  }
+  for (const [label, content] of [
+    ["AGENTS.md", targetAgents],
+    ["CLAUDE.md", targetClaude],
+    [".cursor/rules/senju-chat.mdc", targetCursor],
+  ]) {
+    if (!content.includes("skills/mcp-standards/SKILL.md") || !content.includes("Wire-Handshake Conformance Matrix")) {
+      fail(`install-senju.sh --into ${label} missing mcp-standards rules`);
+    }
+  }
+
+  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check, database-standards, db-hygiene-check, fuzz-gate, mcp-standards)\n");
 }
 
 let exitCode = 0;
