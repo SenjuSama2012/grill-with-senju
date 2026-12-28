@@ -93,3 +93,15 @@ A repo-local longitudinal ledger (`docs/FUZZ-SCORECARD.md`) recording honest `0â
 ## BYO Fuzz Runner
 An optional, user-owned machine-local native sandbox runner resolved via `SENJU_FUZZ_RUNNER` or an untracked user config pointer (`~/.config/grill-with-senju/fuzz-runner`), never referenced from tracked repository files, keeping OS-specific window-manager or sandbox scripts cleanly outside the public pack.
 - **Avoid:** committed host script, hardcoded `$HOME` path
+
+## MCP Surface Contract
+The locked MCP transport, protocol-version negotiation, tool catalog (with annotations and partial-update rules), output caps, and conformance test matrix written into `spec.md` at Touchpoint 1 and audited by Goldfish before implementation.
+- **Avoid:** tool list dump, ad-hoc MCP endpoint
+
+## Wire-Handshake Conformance Matrix
+The mandatory automated integration test suite exercising MCP `initialize` across omitted, empty, whitespace-only, non-string, oversized/non-printable, matched, older (`2024-11-05`), and newer/future (`2025-11-25`, `2099-01-01`) protocol versions, plus `initialize`-time and post-init `MCP-Protocol-Version` header handling on Streamable HTTP.
+- **Avoid:** happy-path init test
+
+## Catalog Linter Test
+An automated test that recursively inspects a live server's serialized `tools/list` payload (failing closed on circular schemas or excessive nesting) to verify cross-provider JSON Schema compatibility (root `type: "object"`, no multi-type arrays, no `$ref`/`$defs`/`definitions`, no root or nested combinators such as `oneOf`/`anyOf`/`allOf`/`dependentRequired`/`if`/`then`/`else`/`not` in `inputSchema` or `outputSchema`) and annotation field presence/types.
+- **Avoid:** manual schema eyeball
