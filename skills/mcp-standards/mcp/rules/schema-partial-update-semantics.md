@@ -11,7 +11,7 @@
    - `clear_<field>: false` with `<field>` omitted is a no-op.
    - `<field>` provided with `clear_<field>: false` updates `<field>` normally.
 3. **Deterministic rejection (never silent ignore):**
-   - `<field>` supplied together with `clear_<field>: true` must fail deterministically (actionable `isError: true`).
+   - `<field>` supplied together with `clear_<field>: true` must fail deterministically (either SDK schema-layer `-32602` or actionable handler-level `isError: true`).
    - Literal JSON `null` bypassing schema validation must be rejected (`-32602` or `isError: true`).
    - Unknown or typoed keys (e.g., `clear_titl: true`) must never be silently ignored — reject via either SDK schema-layer `-32602` (`additionalProperties: false`) or actionable handler-level `isError: true`.
 4. **Strings, collections, immutables & concurrency:**

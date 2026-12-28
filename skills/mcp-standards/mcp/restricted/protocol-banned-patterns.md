@@ -10,8 +10,8 @@ if (params.protocolVersion !== "2025-03-26") {
 }
 ```
 ```ts
-// GOOD: echo supported; fall back to latest supported on valid unknown <= 64-byte printable ASCII
-if (typeof v !== "string" || !/^[\x21-\x7e]{1,64}$/.test(v)) {
+// GOOD: echo supported; fall back to latest supported on valid non-empty, non-whitespace <= 64-byte printable ASCII
+if (typeof v !== "string" || v.trim().length === 0 || !/^[\x20-\x7e]{1,64}$/.test(v)) {
   return jsonRpcError(id, -32602, "invalid protocolVersion");
 }
 const negotiated = SUPPORTED.has(v) ? v : LATEST_SUPPORTED;
