@@ -121,7 +121,7 @@ Every skill auto-discovers across **Antigravity**, **Claude Code**, and **Cursor
 | **Creative UI, Motion & Hardening** | `creative-ui-design`, `ui-ux-standards`, `ui-ux-best-practices`, `motion-best-practices`, `security-standards`, `desktop-os-nuances` |
 | **Language, Persistence & Protocol Quality Floors** | `rust-best-practices`, `typescript-best-practices`, `react-best-practices`, `database-standards`, `mcp-standards` |
 
-### Vendored Engineering Discipline *(17 · Matt Pocock v1.3.2)*
+### Vendored Engineering Discipline *(17 · Matt Pocock v1.3.2+)*
 
 `wayfinder` · `grilling` · `domain-modeling` · `grill-me` · `to-spec` · `to-tickets` · `implement` · `implement-spec` · `tdd` · `code-review` · `setup-matt-pocock-skills` · `codebase-design` · `diagnosing-bugs` · `improve-codebase-architecture` · `pr` · `research` · `prototype`
 
@@ -168,7 +168,7 @@ grill-with-senju/
     pre-push-leak-check.mjs Zero-dependency secret/PII pre-push & full-tree leak gate
     ui-slop-check.mjs       Zero-dependency deterministic UI/UX & motion Hard No-Go gate
     db-hygiene-check.mjs    Zero-dependency dialect-aware SQLite/PG/Redis/sync Hard No-Go gate
-  skills/                   39 skills (17 Pocock v1.3.2 + 22 Senju/local skills)
+  skills/                   39 skills (17 Pocock v1.3.2+ + 22 Senju/local skills)
 ```
 
 </details>
@@ -179,7 +179,7 @@ grill-with-senju/
 
 **Grill with Senju** is a custom, battle-tested Frankenstein kit — forged across real-world projects and standing on the shoulders of some seriously great open-source work:
 
-- **Matt Pocock** — [mattpocock/skills](https://github.com/mattpocock/skills) *(core engineering workflow skills, vendored v1.3.2 under MIT — see [`skills/POCOCK-LICENSE`](skills/POCOCK-LICENSE))*
+- **Matt Pocock** — [mattpocock/skills](https://github.com/mattpocock/skills) *(core engineering workflow skills, vendored v1.3.2+ under MIT — see [`skills/POCOCK-LICENSE`](skills/POCOCK-LICENSE))*
 - **jasonku09** — [jasonku09/grill-with-ui](https://github.com/jasonku09/grill-with-ui) *(inspiration and foundation for the local browser Card UI interview transport)*
 - **Thesys** — [thesysdev/openui](https://github.com/thesysdev/openui) *(generative UI layout preview layer powering `grill-with-ui`'s A/B/C previews)*
 - **Leonardo Maldonado** — [leonardomso/rust-skills](https://github.com/leonardomso/rust-skills) *(inspiration for structured Rust agent skill rules)*

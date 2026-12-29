@@ -1,6 +1,6 @@
 # Skills Inventory
 
-This directory combines pinned upstream skills from [mattpocock/skills](https://github.com/mattpocock/skills) **v1.3.2** (`d1478fc`, MIT — see `POCOCK-LICENSE`) with Grill with Senju's local orchestration, Card UI, Goldfish, and Forgejo skills.
+This directory combines pinned upstream skills from [mattpocock/skills](https://github.com/mattpocock/skills) **v1.3.2+** (`558baad`, MIT — see `POCOCK-LICENSE`) with Grill with Senju's local orchestration, Card UI, Goldfish, and Forgejo skills.
 
 **Notes on v2:**
 - `disable-model-invocation: true` was removed from frontmatter so every skill is auto-discoverable across Antigravity, Claude Code, and Cursor.
@@ -34,7 +34,7 @@ This directory combines pinned upstream skills from [mattpocock/skills](https://
 | `research-pack/` | Publishes the external research-pack directory schema (`{date}-{slug}/round-N`) without committing filled packs into product repos. |
 | `retro/` | Post-merge retrospective: asks three scar questions and files reusable lessons as `lesson` issues (or `## Deferred Follow-Ups` if offline). |
 
-## Vendored Matt Pocock Skills (v1.3.2)
+## Vendored Matt Pocock Skills (v1.3.2+)
 
 | Path | Role |
 | --- | --- |
