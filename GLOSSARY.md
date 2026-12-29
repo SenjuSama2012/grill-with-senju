@@ -105,3 +105,11 @@ The mandatory automated integration test suite exercising MCP `initialize` acros
 ## Catalog Linter Test
 An automated test that recursively inspects a live server's serialized `tools/list` payload (failing closed on circular schemas or excessive nesting) to verify cross-provider JSON Schema compatibility (root `type: "object"`, no multi-type arrays, no `$ref`/`$defs`/`definitions`, no root or nested combinators such as `oneOf`/`anyOf`/`allOf`/`dependentRequired`/`if`/`then`/`else`/`not` in `inputSchema` or `outputSchema`) and annotation field presence/types.
 - **Avoid:** manual schema eyeball
+
+## Mock Drift
+A test anti-pattern where a boundary mock returns, raises, or writes behavior the real dependency never would, letting tests pass against non-existent behavior.
+- **Avoid:** stale mock, fake stub
+
+## Unlayered Tailwind v4 Reset
+A top-level CSS rule targeting base elements or universal selectors outside an `@layer` block in a Tailwind v4 stylesheet, silently overriding utility classes due to CSS cascade layer precedence.
+- **Avoid:** global reset, base CSS override

@@ -1369,12 +1369,34 @@ async function runSuite() {
 
   // 3) Redis rules, JS/TS `--` non-commenting, Python `#` comment masking, and test exclusion
   expectDbRule(pgRepo, "src/cache.ts", 'export async function f(redis: any, n: number) { for (let i = n; i--; ) await redis.keys("*"); }\n', "redis-blocking-cmd");
-  expectDbRule(pgRepo, "src/flush.ts", "export const clear = (r: any) => r.flushAll();\n", "redis-blocking-cmd");
+  expectDbRule(pgRepo, "src/flush.ts", "export const clear = (redis: any) => redis.flushAll();\n", "redis-blocking-cmd");
+  expectDbRule(pgRepo, "src/ioredis_flush.ts", 'import Redis from "ioredis";\nexport const clear = (client: Redis) => client.flushAll();\n', "redis-blocking-cmd");
+  expectDbRule(pgRepo, "src/wire_upper.ts", 'export const cmd = "FLUSHALL";\n', "redis-blocking-cmd");
+  expectDbRule(pgRepo, "src/wire_lower.ts", 'export const cmd = "flushall";\n', "redis-blocking-cmd");
+  fs.writeFileSync(path.join(pgRepo, "src", "Writer.tsx"), "export const clear = (workspace: any) => workspace.flushAll();\n");
   fs.writeFileSync(path.join(pgRepo, "src", "cache.test.ts"), 'redis.keys("*"); redis.flushall();\n');
   fs.writeFileSync(path.join(pgRepo, "src", "ok.py"), '# redis.keys("*")\nx = 1\n');
-  if (runDb(pgRepo, []).status !== 0) fail("test file and Python comment should pass: " + runDb(pgRepo, []).stdout);
+  if (runDb(pgRepo, []).status !== 0) fail("non-Redis workspace.flushAll, test file, and Python comment should pass: " + runDb(pgRepo, []).stdout);
+  fs.unlinkSync(path.join(pgRepo, "src", "Writer.tsx"));
   fs.unlinkSync(path.join(pgRepo, "src", "cache.test.ts"));
   fs.unlinkSync(path.join(pgRepo, "src", "ok.py"));
+
+  // 3b) SQLite table-valued pragma_foreign_key_check vs bare string mention
+  const tvRepo = path.join(tmpHome, "db-tv-fk-repo");
+  fs.mkdirSync(path.join(tvRepo, "src"), { recursive: true });
+  execFileSync("git", ["init", "-b", "main"], { cwd: tvRepo, env: { ...baseEnv, GIT_AUTHOR_NAME: "Smoke", GIT_AUTHOR_EMAIL: "smoke@example.invalid", GIT_COMMITTER_NAME: "Smoke", GIT_COMMITTER_EMAIL: "smoke@example.invalid" } });
+  fs.writeFileSync(
+    path.join(tvRepo, "src", "good_tv.rs"),
+    'fn migrate(conn: &Connection) { conn.execute_batch("PRAGMA foreign_keys = OFF; SELECT COUNT(*) FROM pragma_foreign_key_check; PRAGMA foreign_keys = ON;"); }\n'
+  );
+  if (runDb(tvRepo, []).status !== 0) fail("table-valued pragma_foreign_key_check should satisfy sqlite-fk-off-unrestored: " + runDb(tvRepo, []).stdout);
+  fs.unlinkSync(path.join(tvRepo, "src", "good_tv.rs"));
+  expectDbRule(
+    tvRepo,
+    "src/bad_tv.rs",
+    'fn migrate(conn: &Connection) { let _note = "pragma_foreign_key_check"; conn.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA foreign_keys = ON;"); }\n',
+    "sqlite-fk-off-unrestored"
+  );
 
   // 4) Heuristic warning exits 0 with WARN
   fs.writeFileSync(
@@ -1425,7 +1447,7 @@ async function runSuite() {
   const dbRouteDir = path.join(pgRepo, "src", "routes", "[id]");
   fs.mkdirSync(dbRouteDir, { recursive: true });
   const dbRouteFile = path.join(dbRouteDir, "cache.ts");
-  fs.writeFileSync(dbRouteFile, 'export const bad = (r: any) => r.keys("*");\n');
+  fs.writeFileSync(dbRouteFile, 'export const bad = (redis: any) => redis.keys("*");\n');
   pgit(["add", "src/routes/[id]/cache.ts"]);
   fs.writeFileSync(dbRouteFile, "export const ok = 1;\n");
   dr = runDb(pgRepo, ["--staged", "--json"]);
@@ -1637,6 +1659,54 @@ async function runSuite() {
   fs.symlinkSync(mjsRunner, fuzzCfgFile);
   rr = runResolver();
   if (rr.status !== 1 || rr.json.status !== "invalid") fail("byo-resolver symlinked config expected invalid: " + JSON.stringify(rr));
+  fs.rmSync(fuzzCfgFile);
+
+  // Directory leaf pointer fails closed cleanly
+  fs.mkdirSync(fuzzCfgFile, { mode: 0o700 });
+  rr = runResolver();
+  if (rr.status !== 1 || rr.json.status !== "invalid") fail("byo-resolver directory-leaf config expected invalid: " + JSON.stringify(rr));
+  fs.rmSync(fuzzCfgFile, { recursive: true, force: true });
+
+  // Outside-$HOME parent directory checks: 0o777 non-sticky fails, 0o1777 sticky & 0o775 group-writable pass
+  if (process.platform !== "win32") {
+    const extRoot = path.join(tmpHome, "ext-byo-parents");
+    const openParent = path.join(extRoot, "world-open");
+    const stickyParent = path.join(extRoot, "sticky");
+    const groupParent = path.join(extRoot, "group-w");
+    for (const d of [openParent, stickyParent, groupParent]) fs.mkdirSync(d, { recursive: true });
+    fs.chmodSync(openParent, 0o777);
+    fs.chmodSync(stickyParent, 0o1777);
+    fs.chmodSync(groupParent, 0o775);
+    const makeRunner = (dir) => {
+      const p = path.join(dir, "runner.mjs");
+      fs.writeFileSync(p, "export default 1;\n", { mode: 0o700 });
+      return p;
+    };
+    const rOpen = runResolver({ SENJU_FUZZ_RUNNER: makeRunner(openParent) });
+    if (rOpen.status !== 1 || rOpen.json.status !== "invalid") {
+      fail("byo-resolver non-sticky 0o777 outside-home parent expected invalid: " + JSON.stringify(rOpen));
+    }
+    const rSticky = runResolver({ SENJU_FUZZ_RUNNER: makeRunner(stickyParent) });
+    if (rSticky.status !== 0 || rSticky.json.status !== "ok") {
+      fail("byo-resolver sticky 0o1777 outside-home parent expected ok: " + JSON.stringify(rSticky));
+    }
+    const rGroup = runResolver({ SENJU_FUZZ_RUNNER: makeRunner(groupParent) });
+    if (rGroup.status !== 0 || rGroup.json.status !== "ok") {
+      fail("byo-resolver 0o775 self-owned outside-home parent expected ok: " + JSON.stringify(rGroup));
+    }
+    // POSIX FIFO leaf pointer fails closed without hanging
+    const mkfifoCheck = spawnSync("which", ["mkfifo"], { encoding: "utf8" });
+    if (mkfifoCheck.status === 0) {
+      const fifoRes = spawnSync("mkfifo", [fuzzCfgFile], { encoding: "utf8" });
+      if (fifoRes.status === 0) {
+        const rFifo = runResolver();
+        fs.rmSync(fuzzCfgFile, { force: true });
+        if (rFifo.status !== 1 || rFifo.json.status !== "invalid") {
+          fail("byo-resolver FIFO leaf config expected invalid without hang: " + JSON.stringify(rFifo));
+        }
+      }
+    }
+  }
 
   // Verify existing installTarget reused for fuzz-gate files, symlinks & cross-agent rule parity
   for (const rel of fuzzFiles) {
@@ -1694,7 +1764,275 @@ async function runSuite() {
     }
   }
 
-  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check, database-standards, db-hygiene-check, fuzz-gate, mcp-standards)\n");
+  // --- ui-slop-check.mjs #367 Part 2: unlayered-tailwind-v4-reset & undefined-css-token ---
+  expectRule("src/TwBad.css", '@import "tailwindcss";\n* { margin: 0; }\n', "unlayered-tailwind-v4-reset");
+  expectRule("src/TwBadUpper.css", '@IMPORT\n  "tailwindcss";\n* { margin: 0; }\n', "unlayered-tailwind-v4-reset");
+  expectRule("src/TwBadBtn.css", '@import "tailwindcss";\nbutton { padding-top: 4px; }\n', "unlayered-tailwind-v4-reset");
+  expectRule("src/TwEmptyLayer.css", '@import "tailwindcss";\n@layer base {}\nbutton { margin: 0; }\n', "unlayered-tailwind-v4-reset");
+  expectRule("src/TwStmtLayer.css", '@import "tailwindcss";\n@layer base, components;\nbody { display: block; }\n', "unlayered-tailwind-v4-reset");
+
+  const twSafeCases = [
+    ["src/TwLayered.css", `@import "tailwindcss";\n@layer base { /* ${"x".repeat(4500)} */ button { padding: 4px; } }\n`],
+    ["src/TwNested.css", '@import "tailwindcss";\n.prose { p { margin: 1em; } }\n'],
+    ["src/TwQuotedDecl.css", '@import "tailwindcss";\nbutton { content: "color: red;"; }\n'],
+    ["src/TwStrImport.css", '.note::before { content: \'@import "tailwindcss";\'; }\nbutton { margin: 0; }\n'],
+    ["src/TwRoot.css", '@import "tailwindcss";\n:root { --tw-test-accent: #222; }\n'],
+  ];
+  for (const [f, body] of twSafeCases) {
+    fs.writeFileSync(path.join(uiRepo, f), body);
+    const res = runSlop(["--json"]);
+    fs.unlinkSync(path.join(uiRepo, f));
+    if (res.status !== 0) fail(`expected exit 0 for Tailwind safe case ${f}: ${res.stdout} ${res.stderr}`);
+  }
+
+  // undefined-css-token: missing warns, myvar/fallback/--tw-*/cross-file/inline/setProperty stay clean
+  const tokFile = path.join(uiRepo, "src", "tokens.css");
+  const jsTokFile = path.join(uiRepo, "src", "setTok.ts");
+  const useFile = path.join(uiRepo, "src", "UseTok.css");
+  const htmlUseFile = path.join(uiRepo, "src", "UseTok.html");
+  fs.writeFileSync(tokFile, ":root { --defined-in-tokens-css: #123456; }\n");
+  fs.writeFileSync(jsTokFile, "document.documentElement.style.setProperty('--js-injected', '1px');\n");
+  fs.writeFileSync(
+    useFile,
+    [
+      ".a { color: var(--missing-token); }",
+      ".b { color: myvar(--missing-token); }",
+      ".c { color: var(--defined-in-tokens-css); }",
+      ".d { color: var(--missing-with-fb, #111); }",
+      ".e { color: var(--tw-ring-color); }",
+      ".f { color: var(--js-injected); }",
+    ].join("\n") + "\n"
+  );
+  fs.writeFileSync(htmlUseFile, '<div style="--local: 1; color: var(--local);">--missing-token: not-a-css-def</div>\n');
+  sr = runSlop(["--json"]);
+  if (sr.status !== 0) fail("undefined-css-token warnings must exit 0: " + sr.stdout + sr.stderr);
+  sj = JSON.parse(sr.stdout);
+  const tokWarns = sj.warnings.filter((w) => w.rule === "undefined-css-token");
+  if (tokWarns.length !== 1 || tokWarns[0].file !== "src/UseTok.css" || tokWarns[0].line !== 1) {
+    fail("expected exactly 1 undefined-css-token warning on src/UseTok.css:1, got: " + JSON.stringify(tokWarns));
+  }
+  // Verify cross-file --defined-in-tokens-css works in --staged and --diff modes too
+  ugit(["add", "src/tokens.css", "src/setTok.ts", "src/UseTok.css", "src/UseTok.html"]);
+  sr = runSlop(["--staged", "--json"]);
+  sj = JSON.parse(sr.stdout);
+  const stagedTokWarns = sj.warnings.filter((w) => w.rule === "undefined-css-token");
+  if (sr.status !== 0 || stagedTokWarns.length !== 1 || stagedTokWarns[0].file !== "src/UseTok.css" || stagedTokWarns[0].line !== 1) {
+    fail("--staged undefined-css-token mismatch: " + JSON.stringify(stagedTokWarns));
+  }
+  ugit(["commit", "-m", "add css token fixtures"]);
+  sr = runSlop(["--diff", "HEAD~1", "--json"]);
+  sj = JSON.parse(sr.stdout);
+  const diffTokWarns = sj.warnings.filter((w) => w.rule === "undefined-css-token");
+  if (sr.status !== 0 || diffTokWarns.length !== 1 || diffTokWarns[0].file !== "src/UseTok.css" || diffTokWarns[0].line !== 1) {
+    fail("--diff undefined-css-token mismatch: " + JSON.stringify(diffTokWarns));
+  }
+
+  // --- Zero-dependency YAML Frontmatter Validator (all 39 SKILL.md + 7 idiomatic-*.md + negative tests) ---
+  function validateFrontmatter(fileLabel, rawText, expectedName = null) {
+    const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(rawText);
+    if (!m) return `${fileLabel}: missing YAML frontmatter block`;
+    const yamlLines = m[1].split(/\r?\n/);
+    const seenByPath = new Map();
+    const topValues = new Map();
+    const NON_STRING_RE = /^(?:null|~|true|false|[+-]?(?:0x[0-9a-f]+|0o[0-7]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?|\.(?:inf|nan)))$/i;
+
+    const parseDoubleQuoted = (s) => {
+      let val = "";
+      let i = 1;
+      let closed = false;
+      while (i < s.length) {
+        const ch = s[i];
+        if (ch === "\\" && i + 1 < s.length) {
+          val += s[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === '"') {
+          closed = true;
+          i++;
+          break;
+        }
+        val += ch;
+        i++;
+      }
+      if (!closed) return { err: "unterminated double-quoted string" };
+      const rawTail = s.slice(i);
+      if (rawTail.trim() && !/^\s+#/.test(rawTail)) return { err: "trailing text after closing double quote" };
+      return { value: val };
+    };
+
+    const parseSingleQuoted = (s) => {
+      let val = "";
+      let i = 1;
+      let closed = false;
+      while (i < s.length) {
+        const ch = s[i];
+        if (ch === "'" && s[i + 1] === "'") {
+          val += "'";
+          i += 2;
+          continue;
+        }
+        if (ch === "'") {
+          closed = true;
+          i++;
+          break;
+        }
+        val += ch;
+        i++;
+      }
+      if (!closed) return { err: "unterminated single-quoted string" };
+      const rawTail = s.slice(i);
+      if (rawTail.trim() && !/^\s+#/.test(rawTail)) return { err: "trailing text after closing single quote" };
+      return { value: val };
+    };
+
+    const stack = [{ indent: -1, childIndent: null, path: "" }];
+    for (let li = 0; li < yamlLines.length; li++) {
+      const rawLine = yamlLines[li];
+      if (rawLine.trim() === "" || rawLine.trim().startsWith("#")) continue;
+      if (/^\s*\t/.test(rawLine)) {
+        return `${fileLabel}: tab indentation is disallowed at line ${li + 2}`;
+      }
+      const indent = rawLine.length - rawLine.trimStart().length;
+      const trimmed = rawLine.trim();
+      const kv = /^([A-Za-z0-9_-]+)\s*:(?:\s+(.*))?$/.exec(trimmed);
+      if (!kv) return `${fileLabel}: malformed frontmatter line ${li + 2}: ${trimmed}`;
+      const key = kv[1];
+      const rawVal = kv[2] === undefined ? "" : kv[2].trim();
+
+      while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
+        stack.pop();
+      }
+      const parent = stack[stack.length - 1];
+      if (parent.childIndent === null) {
+        parent.childIndent = indent;
+      } else if (indent !== parent.childIndent) {
+        return `${fileLabel}: misaligned indentation (${indent} vs expected ${parent.childIndent}) at line ${li + 2}`;
+      }
+      const parentPath = parent.path;
+      if (!seenByPath.has(parentPath)) seenByPath.set(parentPath, new Set());
+      const keys = seenByPath.get(parentPath);
+      if (keys.has(key)) return `${fileLabel}: duplicate key '${key}' in '${parentPath || "root"}'`;
+      keys.add(key);
+
+      const fullPath = parentPath ? `${parentPath}.${key}` : key;
+      let parsedVal = "";
+
+      if (rawVal === "") {
+        // Nested mapping header; next non-empty line must be indented more
+        let j = li + 1;
+        while (j < yamlLines.length && (yamlLines[j].trim() === "" || yamlLines[j].trim().startsWith("#"))) j++;
+        if (j >= yamlLines.length || (yamlLines[j].length - yamlLines[j].trimStart().length) <= indent) {
+          return `${fileLabel}: empty scalar without nested map for '${fullPath}'`;
+        }
+        stack.push({ indent, childIndent: null, path: fullPath });
+        continue;
+      } else if (/^[>|][+-]?[1-9]?$/.test(rawVal)) {
+        const body = [];
+        let j = li + 1;
+        while (j < yamlLines.length) {
+          const nextLine = yamlLines[j];
+          if (nextLine.trim() === "") {
+            j++;
+            continue;
+          }
+          if (/^\s*\t/.test(nextLine)) {
+            return `${fileLabel}: tab indentation in block scalar at line ${j + 2}`;
+          }
+          const nextIndent = nextLine.length - nextLine.trimStart().length;
+          if (nextIndent <= indent) break;
+          body.push(nextLine.trim());
+          j++;
+        }
+        if (body.length === 0) return `${fileLabel}: empty block scalar for '${fullPath}'`;
+        parsedVal = body.join(" ");
+        li = j - 1;
+      } else if (rawVal.startsWith('"')) {
+        const res = parseDoubleQuoted(rawVal);
+        if (res.err) return `${fileLabel}: ${res.err} for '${fullPath}'`;
+        parsedVal = res.value;
+      } else if (rawVal.startsWith("'")) {
+        const res = parseSingleQuoted(rawVal);
+        if (res.err) return `${fileLabel}: ${res.err} for '${fullPath}'`;
+        parsedVal = res.value;
+      } else {
+        const stripped = rawVal.replace(/\s+#.*$/, "").trim();
+        if (!stripped) return `${fileLabel}: empty value for '${fullPath}'`;
+        if (/^(?:[\[\]{}*&!@`%?|>'"`]|-\s|:)/.test(stripped)) {
+          return `${fileLabel}: unquoted YAML indicator in '${fullPath}'`;
+        }
+        if (stripped.includes(": ") || stripped.endsWith(":")) {
+          return `${fileLabel}: unquoted colon in '${fullPath}'`;
+        }
+        if ((key === "name" || key === "description") && parentPath === "" && NON_STRING_RE.test(stripped)) {
+          return `${fileLabel}: non-string YAML literal for '${key}'`;
+        }
+        parsedVal = stripped;
+      }
+      if (parentPath === "") topValues.set(key, parsedVal);
+    }
+
+    for (const req of ["name", "description"]) {
+      const v = topValues.get(req);
+      if (typeof v !== "string" || v.trim() === "") {
+        return `${fileLabel}: missing or empty '${req}'`;
+      }
+    }
+    if (expectedName !== null && topValues.get("name") !== expectedName) {
+      return `${fileLabel}: name '${topValues.get("name")}' does not match folder '${expectedName}'`;
+    }
+    return null;
+  }
+
+  const skillDirs = fs.readdirSync(path.join(HERE, "skills"), { withFileTypes: true }).filter((d) => d.isDirectory());
+  let skillCount = 0;
+  let idiomaticCount = 0;
+  for (const d of skillDirs) {
+    const skillMdPath = path.join(HERE, "skills", d.name, "SKILL.md");
+    if (fs.existsSync(skillMdPath)) {
+      const err = validateFrontmatter(`skills/${d.name}/SKILL.md`, fs.readFileSync(skillMdPath, "utf8"), d.name);
+      if (err) fail("frontmatter failed: " + err);
+      skillCount++;
+    }
+    const subDir = path.join(HERE, "skills", d.name);
+    for (const sub of fs.readdirSync(subDir, { withFileTypes: true }).filter((e) => e.isDirectory())) {
+      const subPath = path.join(subDir, sub.name);
+      for (const f of fs.readdirSync(subPath)) {
+        if (f.startsWith("idiomatic-") && f.endsWith(".md")) {
+          const err = validateFrontmatter(`skills/${d.name}/${sub.name}/${f}`, fs.readFileSync(path.join(subPath, f), "utf8"), null);
+          if (err) fail("frontmatter failed: " + err);
+          idiomaticCount++;
+        }
+      }
+    }
+  }
+  if (skillCount !== 39 || idiomaticCount !== 7) {
+    fail(`expected 39 SKILL.md and 7 idiomatic-*.md files, got ${skillCount} and ${idiomaticCount}`);
+  }
+  const badFmCases = [
+    ["missing-delims", "# no frontmatter\n", null],
+    ["dup-top-name", "---\nname: a\nname: b\ndescription: ok\n---\n", null],
+    ["dup-nested-meta", "---\nname: a\ndescription: ok\nmetadata:\n  x: 1\n  x: 2\n---\n", null],
+    ["unquoted-colon", "---\nname: a\ndescription: bad: colon value\n---\n", null],
+    ["missing-desc", "---\nname: a\n---\n", null],
+    ["empty-block-scalar", "---\nname: a\ndescription: >\n---\n", null],
+    ["tab-indent", "---\nname: a\ndescription: ok\nmetadata:\n\tx: 1\n---\n", null],
+    ["trailing-quote-garbage", '---\nname: a\ndescription: "ok" oops\n---\n', null],
+    ["non-string-name", "---\nname: true\ndescription: ok\n---\n", null],
+    ["plus-inf-name", "---\nname: +.inf\ndescription: ok\n---\n", null],
+    ["misaligned-dedent", "---\nname: a\ndescription: ok\nmetadata:\n  x: 1\n y: 2\n---\n", null],
+    ["scalar-then-indent", "---\nname: a\n  extra: 1\ndescription: ok\n---\n", null],
+    ["block-scalar-tab", "---\nname: a\ndescription: >\n\ttabbed\n---\n", null],
+    ["quote-hash-nospace", '---\nname: a\ndescription: "ok"#nospace\n---\n', null],
+    ["folder-mismatch", "---\nname: wrong\ndescription: ok\n---\n", "expected"],
+  ];
+  for (const [label, body, expected] of badFmCases) {
+    if (validateFrontmatter(label, body, expected) === null) {
+      fail(`validateFrontmatter negative test '${label}' unexpectedly passed`);
+    }
+  }
+
+  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check, database-standards, db-hygiene-check, fuzz-gate, mcp-standards, frontmatter)\n");
 }
 
 let exitCode = 0;
