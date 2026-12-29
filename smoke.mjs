@@ -745,9 +745,12 @@ async function runSuite() {
         focused: false,
         selected: false,
         classList: {
+          add(c) { classSet.add(c); },
           toggle(c) { if (classSet.has(c)) { classSet.delete(c); return false; } classSet.add(c); return true; },
           remove(c) { classSet.delete(c); },
+          contains(c) { return classSet.has(c); },
         },
+        style: {},
         setAttribute(k, v) { attrs.set(k, String(v)); },
         getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
         removeAttribute(k) { attrs.delete(k); },
@@ -768,13 +771,16 @@ async function runSuite() {
       return el;
     };
     const ids = [
-      "banner", "topic", "doc", "terms-toggle", "status", "terms", "nav",
-      "main", "main-head", "main-body", "aside", "staged", "send-err", "send",
+      "banner", "app-header", "hdr-crest", "hdr-crest-fallback", "topic", "doc",
+      "nav-toggle", "aside-toggle", "terms-toggle", "status", "terms",
+      "palette-toggle", "palette-menu", "active-swatch-dots", "active-palette-label", "mode-row",
+      "drawer-backdrop", "nav", "main", "main-head", "main-body", "aside",
+      "progress-fill", "progress-label", "staged", "send-err", "send",
       "preview-region", "preview-tabs", "preview-pick", "preview-source-toggle",
       "preview-expand", "preview-warn", "preview-loading", "preview-host", "preview-source",
       "preview-modal", "modal-preview-tabs", "modal-preview-pick", "modal-preview-source-toggle",
       "modal-preview-close", "modal-preview-warn", "modal-preview-loading", "modal-preview-host", "modal-preview-source",
-      "auth-gate", "auth-form", "auth-token", "auth-reveal", "auth-error", "auth-submit",
+      "auth-gate", "auth-form", "auth-crest", "auth-crest-fallback", "auth-token", "auth-reveal", "auth-error", "auth-submit",
     ];
     for (const id of ids) makeEl(id);
 
@@ -797,6 +803,7 @@ async function runSuite() {
         location: { origin: "http://127.0.0.1:4123" },
         prompt() { fail("window.prompt must never be called"); },
         matchMedia() { return { matches: false, addEventListener() {} }; },
+        addEventListener() {},
       },
       document: {
         title: "",
@@ -805,6 +812,7 @@ async function runSuite() {
         body: bodyEl,
         head: headEl,
         getElementById(id) { return elements.get(id) || makeEl(id); },
+        querySelector() { return null; },
         querySelectorAll() { return []; },
         addEventListener() {},
         createElement(tag) { return makeEl(tag); },
@@ -825,11 +833,22 @@ async function runSuite() {
         }
         const tok = (opts.headers && opts.headers["x-grill-token"]) || "";
         if (tok === expectedTok) {
+          if (reqUrl === "/listener") {
+            return {
+              ok: true,
+              status: 200,
+              text: async () => '{"listening":true,"via":"wait","ageMs":120}',
+              json: async () => ({ listening: true, via: "wait", ageMs: 120 }),
+            };
+          }
           return { ok: true, status: 200, text: async () => sampleState, json: async () => ({ ok: true, seq: 1 }) };
         }
         return { ok: false, status: 401, text: async () => '{"error":"unauthorized"}', json: async () => ({ error: "unauthorized" }) };
       },
       setTimeout() { return 0; },
+      clearTimeout() {},
+      setInterval() { return 0; },
+      clearInterval() {},
       Date,
       Number,
       Boolean,
@@ -2032,7 +2051,233 @@ async function runSuite() {
     }
   }
 
-  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check, database-standards, db-hygiene-check, fuzz-gate, mcp-standards, frontmatter)\n");
+  // --- grill-with-ui v2 (markdown.mjs, /listener, --detach, multiSelect/deeper, .webp assets, static UI hygiene) ---
+  const { esc: mdEsc, isSafeUrl: mdIsSafeUrl, md: mdRender } = await import(
+    new URL("skills/grill-with-ui/markdown.mjs", "file://" + HERE + "/").href
+  );
+  const mdVectors = [
+    ["**bold** and *italic*", "<strong>bold</strong> and <em>italic</em>"],
+    ["keep grill_senju_theme and state_json literal", "keep grill_senju_theme and state_json literal"],
+    ["`code *not* **parsed**`", "<code>code *not* **parsed**</code>"],
+    ["[Doc](https://example.test/a_b*c)", '<a href="https://example.test/a_b*c" target="_blank" rel="noopener noreferrer">Doc</a>'],
+    ["\0CODE0\0 literal", "\0CODE0\0 literal"],
+    ["[bad](javascript:alert(1))", "[bad](javascript:alert(1))"],
+    ["[bad](JaVaScRiPt:alert(1))", "[bad](JaVaScRiPt:alert(1))"],
+    ["[bad](&#106;avascript:alert(1))", "[bad](&amp;#106;avascript:alert(1))"],
+    ["[bad](vbscript:msgbox(1))", "[bad](vbscript:msgbox(1))"],
+    ["[bad](data:text/html,<script>)", "[bad](data:text/html,&lt;script&gt;)"],
+    ["[bad](/visual)", "[bad](/visual)"],
+    ["[bad](//evil.test/x)", "[bad](//evil.test/x)"],
+    ["[bad](https://user:pass@example.test/)", "[bad](https://user:pass@example.test/)"],
+    ["[bad](https://evil.test\\@good.test)", "[bad](https://evil.test\\@good.test)"],
+    ['<script>alert("x")</script>', "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"],
+    ['[q](https://example.test/x" onclick="y)', '[q](https://example.test/x&quot; onclick=&quot;y)'],
+    ["[link](https://example.test/) `x`", '<a href="https://example.test/" target="_blank" rel="noopener noreferrer">link</a> <code>x</code>'],
+  ];
+  for (const [input, expected] of mdVectors) {
+    const actual = mdRender(input);
+    if (actual !== expected) fail(`markdown.mjs mismatch for ${JSON.stringify(input)}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
+  }
+  if (mdIsSafeUrl("https://evil.test\\@good.test") || mdIsSafeUrl("https://u:p@example.test/") || mdIsSafeUrl("javascript:alert(1)")) {
+    fail("isSafeUrl accepted unsafe URL");
+  }
+  if (!mdIsSafeUrl("https://example.test/foo_bar?a=1#h") || mdEsc("<>&\"'") !== "&lt;&gt;&amp;&quot;&#39;") {
+    fail("isSafeUrl or esc failed basic contract");
+  }
+  // Linear O(n) worst-case checks (unclosed delimiters)
+  const redosStart = Date.now();
+  mdRender("*".repeat(50000));
+  mdRender("`".repeat(50000));
+  mdRender("[a".repeat(25000));
+  mdRender("[a](b".repeat(15000));
+  if (Date.now() - redosStart > 2000) fail("markdown.mjs took too long on adversarial unclosed inputs");
+
+  // Behavioral parity between markdown.mjs and page.html's inline block (no URL global in vm)
+  const mdBlockMatch = pageHtml.match(/\/\/ -- markdown:start --([\s\S]*?)\/\/ -- markdown:end --/);
+  if (!mdBlockMatch) fail("page.html missing // -- markdown:start/end -- block");
+  const parityCtx = { String, RegExp, Object, Math };
+  vm.runInNewContext(mdBlockMatch[1] + "\nthis.__md = md; this.__isSafeUrl = isSafeUrl; this.__esc = esc;", parityCtx);
+  for (const [input] of mdVectors) {
+    if (parityCtx.__md(input) !== mdRender(input)) {
+      fail(`page.html md() parity mismatch for ${JSON.stringify(input)}`);
+    }
+  }
+  if (parityCtx.__isSafeUrl("https://evil.test\\@good.test") !== false || parityCtx.__isSafeUrl("https://example.test/ok") !== true) {
+    fail("page.html isSafeUrl() parity mismatch");
+  }
+
+  // Bespoke .webp assets budget, serving, symlink/hidden denial, and zero EXIF/XMP chunks
+  const assetsDir = path.join(HERE, "skills", "grill-with-ui", "assets");
+  const crestPath = path.join(assetsDir, "senju-crest.webp");
+  const surfacePath = path.join(assetsDir, "atelier-surface.webp");
+  const crestBuf = fs.readFileSync(crestPath);
+  const surfaceBuf = fs.readFileSync(surfacePath);
+  if (crestBuf.length > 50 * 1024) fail("senju-crest.webp exceeds 50 KB budget: " + crestBuf.length);
+  if (surfaceBuf.length > 100 * 1024) fail("atelier-surface.webp exceeds 100 KB budget: " + surfaceBuf.length);
+  if (crestBuf.length + surfaceBuf.length > 150 * 1024) fail("combined .webp assets exceed 150 KB budget");
+  for (const [label, buf] of [["senju-crest.webp", crestBuf], ["atelier-surface.webp", surfaceBuf]]) {
+    if (buf.subarray(0, 4).toString("ascii") !== "RIFF" || buf.subarray(8, 12).toString("ascii") !== "WEBP") {
+      fail(label + " is not a valid WebP RIFF file");
+    }
+    if (buf.includes(Buffer.from("EXIF")) || buf.includes(Buffer.from("XMP "))) {
+      fail(label + " contains unstripped EXIF/XMP metadata chunk");
+    }
+  }
+
+  // Static page.html UI hygiene assertions (since ui-slop-check.mjs skips skills/)
+  const pageNoScript = pageHtml.replace(/<script>[\s\S]*?<\/script>/g, "");
+  if (/transition\s*:\s*all\b/i.test(pageHtml)) fail("page.html must not use transition: all");
+  if (/outline\s*:\s*(?:none|0)\b/i.test(pageHtml)) fail("page.html must not remove focus outlines");
+  if (/user-scalable\s*=\s*no/i.test(pageHtml)) fail("page.html must not lock viewport zoom");
+  if (/<[^>]*\bonerror\s*=/i.test(pageNoScript)) fail("page.html must not use inline HTML onerror=");
+  if (!pageHtml.includes("prefers-reduced-motion: reduce")) fail("page.html missing prefers-reduced-motion: reduce");
+  if (!pageHtml.includes("100dvh")) fail("page.html missing 100dvh");
+  if (/https?:\/\//i.test(pageHtml.replace(/\^https\?:\\\/\\\//g, ""))) fail("page.html must have zero external http(s):// URLs");
+
+  // Server v2 integration tests: GET /listener, serve --detach SSRF/reuse, multiSelect/deeper/POST /send, /assets/*
+  const run = (bin, args, opts = {}) => spawnSync(bin, args, { cwd: HERE, encoding: "utf8", ...opts });
+  const v2New = run(node, [SERVER, "new", "--topic", "v2-smoke"], { env: baseEnv });
+  if (v2New.status !== 0) fail("v2 new failed: " + v2New.stderr);
+  const v2Dir = JSON.parse(v2New.stdout).session;
+  const v2Secret = run(node, [SERVER, "token", "--session", v2Dir], { env: baseEnv }).stdout.trim();
+
+  // Start detached server via --detach
+  const det1 = run(node, [SERVER, "serve", "--session", v2Dir, "--detach"], { env: baseEnv });
+  if (det1.status !== 0) fail("serve --detach failed: " + det1.stderr);
+  const det1Info = JSON.parse(det1.stdout);
+  const v2Url = det1Info.url;
+  const v2Origin = new URL(v2Url).origin;
+  const v2Port = Number(new URL(v2Url).port);
+
+  try {
+    // Reuse returns same pid; --port mismatch fails closed
+    const detReuse = run(node, [SERVER, "serve", "--session", v2Dir, "--detach"], { env: baseEnv });
+    if (detReuse.status !== 0 || JSON.parse(detReuse.stdout).pid !== det1Info.pid) {
+      fail("serve --detach reuse did not return live pid");
+    }
+    const detMismatch = run(node, [SERVER, "serve", "--session", v2Dir, "--port", String(v2Port === 49999 ? 49998 : 49999), "--detach"], { env: baseEnv });
+    if (detMismatch.status === 0) fail("serve --detach should fail on --port mismatch");
+
+    // GET /assets/senju-crest.webp -> 200 image/webp; leading dot -> 400
+    const crestRes = await fetch(v2Url + "assets/senju-crest.webp");
+    if (crestRes.status !== 200 || crestRes.headers.get("content-type") !== "image/webp") {
+      fail("GET /assets/senju-crest.webp failed: " + crestRes.status + " " + crestRes.headers.get("content-type"));
+    }
+    const hiddenRes = await fetch(v2Url + "assets/.hidden.webp");
+    if (hiddenRes.status !== 400) fail("GET /assets/.hidden.webp expected 400, got " + hiddenRes.status);
+
+    // GET /listener auth & host checks
+    const lUnauth = await fetch(v2Url + "listener");
+    if (lUnauth.status !== 401) fail("GET /listener unauth expected 401, got " + lUnauth.status);
+
+    const lForeignStatus = await new Promise((resolve, reject) => {
+      const req = http.request({ hostname: "127.0.0.1", port: v2Port, path: "/listener", headers: { host: "evil.test", "x-grill-token": v2Secret } }, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    if (lForeignStatus !== 403) fail("GET /listener foreign Host expected 403, got " + lForeignStatus);
+
+    // Fresh new session (questions: []) -> listening: false
+    const lFresh = await (await fetch(v2Url + "listener", { headers: { "x-grill-token": v2Secret } })).json();
+    if (lFresh.listening !== false || lFresh.via !== null) fail("fresh /listener expected false/null, got " + JSON.stringify(lFresh));
+
+    // Patch valid multiSelect question + rec.options + bad cases
+    const v2PatchBad1 = run(node, [SERVER, "patch", "--session", v2Dir], {
+      env: baseEnv,
+      input: JSON.stringify({ questions: [{ id: "m1", round: 1, title: "Bad", multiSelect: "yes", rec: { option: "A", why: "x" }, options: [{ k: "A", text: "a" }] }] }),
+    });
+    if (v2PatchBad1.status === 0) fail("expected non-boolean multiSelect to fail");
+    const v2PatchBad2 = run(node, [SERVER, "patch", "--session", v2Dir], {
+      env: baseEnv,
+      input: JSON.stringify({ questions: [{ id: "m2", round: 1, title: "Bad2", multiSelect: false, answer: { options: ["A"] }, rec: { option: "A", why: "x" }, options: [{ k: "A", text: "a" }] }] }),
+    });
+    if (v2PatchBad2.status === 0) fail("expected answer.options without multiSelect to fail");
+    const v2PatchOk = run(node, [SERVER, "patch", "--session", v2Dir], {
+      env: baseEnv,
+      input: JSON.stringify({
+        questions: [{
+          id: "m1", round: 1, title: "Multi?", multiSelect: true,
+          options: [{ k: "A", text: "One" }, { k: "B", text: "Two" }],
+          rec: { options: ["A", "B"], why: "Both" },
+          answer: { options: ["A", "B"] },
+        }],
+      }),
+    });
+    if (v2PatchOk.status !== 0) fail("valid multiSelect patch failed: " + v2PatchOk.stderr);
+
+    // Recent patch with questions -> listening: true, via: "patch"
+    const lPatched = await (await fetch(v2Url + "listener", { headers: { "x-grill-token": v2Secret } })).json();
+    if (lPatched.listening !== true || lPatched.via !== "patch") fail("expected patch heartbeat, got " + JSON.stringify(lPatched));
+
+    // Backdate state.json -> listening: false
+    const oldTime = new Date(Date.now() - 60000);
+    fs.utimesSync(path.join(v2Dir, "state.json"), oldTime, oldTime);
+    const lStale = await (await fetch(v2Url + "listener", { headers: { "x-grill-token": v2Secret } })).json();
+    if (lStale.listening !== false) fail("expected stale state.json listening: false, got " + JSON.stringify(lStale));
+
+    // Corrupt, future-at, and symlinked listener.json -> safely ignored (never 500)
+    const lfPath = path.join(v2Dir, "listener.json");
+    fs.writeFileSync(lfPath, "{bad-json");
+    const lCorrupt = await (await fetch(v2Url + "listener", { headers: { "x-grill-token": v2Secret } })).json();
+    if (lCorrupt.listening !== false) fail("corrupt listener.json should yield false");
+    fs.writeFileSync(lfPath, JSON.stringify({ via: "wait", pid: det1Info.pid, at: new Date(Date.now() + 60000).toISOString() }));
+    const lFuture = await (await fetch(v2Url + "listener", { headers: { "x-grill-token": v2Secret } })).json();
+    if (lFuture.listening !== false) fail("future-dated listener.json should yield false");
+    fs.unlinkSync(lfPath);
+    fs.symlinkSync(path.join(v2Dir, "state.json"), lfPath);
+    const lSym = await (await fetch(v2Url + "listener", { headers: { "x-grill-token": v2Secret } })).json();
+    if (lSym.listening !== false) fail("symlinked listener.json should yield false");
+    fs.unlinkSync(lfPath);
+
+    // Live wait writes listener.json -> via: "wait", and cleans up on exit
+    const v2Wait = track(spawn(node, [SERVER, "wait", "--session", v2Dir, "--timeout", "10"], { env: baseEnv, stdio: ["ignore", "pipe", "pipe"] }));
+    await waitFor(async () => {
+      const r = await (await fetch(v2Url + "listener", { headers: { "x-grill-token": v2Secret } })).json();
+      return r.listening === true && r.via === "wait";
+    }, 3000, "live wait heartbeat");
+
+    // Tightened POST /send validation rejects unknown type, accepts options & deeper
+    const badSend = await fetch(v2Url + "send", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-grill-token": v2Secret, origin: v2Origin },
+      body: JSON.stringify({ actions: [{ type: "bogus", q: "m1" }] }),
+    });
+    if (badSend.status !== 400) fail("unknown action type should return 400, got " + badSend.status);
+    const okSend = await fetch(v2Url + "send", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-grill-token": v2Secret, origin: v2Origin },
+      body: JSON.stringify({ actions: [{ type: "answer", q: "m1", kind: "options", options: ["A", "B"] }, { type: "deeper", q: "m1" }] }),
+    });
+    if (okSend.status !== 200) fail("multiSelect+deeper POST /send failed: " + okSend.status);
+    await waitFor(() => !fs.existsSync(lfPath), 3000, "wait listener.json cleanup");
+    v2Wait.kill("SIGTERM");
+
+    // Tampered server.json test: serve --detach must NEVER send x-grill-token to forged URL
+    let trapHit = false;
+    const trapServer = http.createServer((req, res) => {
+      if (req.headers["x-grill-token"]) trapHit = true;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"listening":true}');
+    });
+    await new Promise((r) => trapServer.listen(0, "127.0.0.1", r));
+    const trapPort = trapServer.address().port;
+    const trapNew = run(node, [SERVER, "new", "--topic", "tamper"], { env: baseEnv });
+    const trapDir = JSON.parse(trapNew.stdout).session;
+    fs.writeFileSync(path.join(trapDir, "server.json"), JSON.stringify({ pid: det1Info.pid, port: trapPort, url: `http://127.0.0.1:${trapPort}/` }));
+    const trapDet = run(node, [SERVER, "serve", "--session", trapDir, "--detach"], { env: baseEnv });
+    await new Promise((r) => trapServer.close(r));
+    if (trapHit) fail("serve --detach forwarded x-grill-token to forged server.json port!");
+    if (trapDet.status === 0) {
+      run(node, [SERVER, "stop", "--session", trapDir], { env: baseEnv });
+    }
+  } finally {
+    run(node, [SERVER, "stop", "--session", v2Dir], { env: baseEnv });
+  }
+
+  process.stdout.write("smoke: ok (patch, bad-round, csrf, state, send, pending, wait, timeout, server-gone, stop, list, dead-pid, hook-isolation, openui-preview, security-headers, leak-check, token-copy, card-auth-gate, arch-preview, desktop-os-nuances, creative-ui-ux-motion, ui-slop-check, database-standards, db-hygiene-check, fuzz-gate, mcp-standards, frontmatter, grill-with-ui-v2)\n");
 }
 
 let exitCode = 0;
