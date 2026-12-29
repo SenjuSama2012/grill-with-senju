@@ -113,3 +113,7 @@ A test anti-pattern where a boundary mock returns, raises, or writes behavior th
 ## Unlayered Tailwind v4 Reset
 A top-level CSS rule targeting base elements or universal selectors outside an `@layer` block in a Tailwind v4 stylesheet, silently overriding utility classes due to CSS cascade layer precedence.
 - **Avoid:** global reset, base CSS override
+
+## Listener Heartbeat
+A live `/listener` endpoint on the local Card UI server that inspects `listener.json` (written periodically by a running `wait` process) and `state.json` modification time so the browser UI always indicates whether an agent is actively listening for user Sends.
+- **Avoid:** silent wait, polling hack
