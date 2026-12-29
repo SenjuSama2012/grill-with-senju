@@ -1766,6 +1766,7 @@ async function runSuite() {
 
   // --- ui-slop-check.mjs #367 Part 2: unlayered-tailwind-v4-reset & undefined-css-token ---
   expectRule("src/TwBad.css", '@import "tailwindcss";\n* { margin: 0; }\n', "unlayered-tailwind-v4-reset");
+  expectRule("src/TwBadUpper.css", '@IMPORT\n  "tailwindcss";\n* { margin: 0; }\n', "unlayered-tailwind-v4-reset");
   expectRule("src/TwBadBtn.css", '@import "tailwindcss";\nbutton { padding-top: 4px; }\n', "unlayered-tailwind-v4-reset");
   expectRule("src/TwEmptyLayer.css", '@import "tailwindcss";\n@layer base {}\nbutton { margin: 0; }\n', "unlayered-tailwind-v4-reset");
   expectRule("src/TwStmtLayer.css", '@import "tailwindcss";\n@layer base, components;\nbody { display: block; }\n', "unlayered-tailwind-v4-reset");
@@ -1773,6 +1774,7 @@ async function runSuite() {
   const twSafeCases = [
     ["src/TwLayered.css", `@import "tailwindcss";\n@layer base { /* ${"x".repeat(4500)} */ button { padding: 4px; } }\n`],
     ["src/TwNested.css", '@import "tailwindcss";\n.prose { p { margin: 1em; } }\n'],
+    ["src/TwQuotedDecl.css", '@import "tailwindcss";\nbutton { content: "color: red;"; }\n'],
     ["src/TwStrImport.css", '.note::before { content: \'@import "tailwindcss";\'; }\nbutton { margin: 0; }\n'],
     ["src/TwRoot.css", '@import "tailwindcss";\n:root { --tw-test-accent: #222; }\n'],
   ];
@@ -1801,7 +1803,7 @@ async function runSuite() {
       ".f { color: var(--js-injected); }",
     ].join("\n") + "\n"
   );
-  fs.writeFileSync(htmlUseFile, '<div style="--local: 1; color: var(--local);"></div>\n');
+  fs.writeFileSync(htmlUseFile, '<div style="--local: 1; color: var(--local);">--missing-token: not-a-css-def</div>\n');
   sr = runSlop(["--json"]);
   if (sr.status !== 0) fail("undefined-css-token warnings must exit 0: " + sr.stdout + sr.stderr);
   sj = JSON.parse(sr.stdout);
@@ -1831,9 +1833,8 @@ async function runSuite() {
     if (!m) return `${fileLabel}: missing YAML frontmatter block`;
     const yamlLines = m[1].split(/\r?\n/);
     const seenByPath = new Map();
-    const stack = [{ indent: -1, path: "" }];
     const topValues = new Map();
-    const NON_STRING_RE = /^(?:null|~|true|false|[+-]?(?:0x[0-9a-f]+|0o[0-7]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?)|\.(?:inf|nan))$/i;
+    const NON_STRING_RE = /^(?:null|~|true|false|[+-]?(?:0x[0-9a-f]+|0o[0-7]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?|\.(?:inf|nan)))$/i;
 
     const parseDoubleQuoted = (s) => {
       let val = "";
@@ -1855,8 +1856,8 @@ async function runSuite() {
         i++;
       }
       if (!closed) return { err: "unterminated double-quoted string" };
-      const tail = s.slice(i).trim();
-      if (tail && !tail.startsWith("#")) return { err: "trailing text after closing double quote" };
+      const rawTail = s.slice(i);
+      if (rawTail.trim() && !/^\s+#/.test(rawTail)) return { err: "trailing text after closing double quote" };
       return { value: val };
     };
 
@@ -1880,15 +1881,16 @@ async function runSuite() {
         i++;
       }
       if (!closed) return { err: "unterminated single-quoted string" };
-      const tail = s.slice(i).trim();
-      if (tail && !tail.startsWith("#")) return { err: "trailing text after closing single quote" };
+      const rawTail = s.slice(i);
+      if (rawTail.trim() && !/^\s+#/.test(rawTail)) return { err: "trailing text after closing single quote" };
       return { value: val };
     };
 
+    const stack = [{ indent: -1, childIndent: null, path: "" }];
     for (let li = 0; li < yamlLines.length; li++) {
       const rawLine = yamlLines[li];
       if (rawLine.trim() === "" || rawLine.trim().startsWith("#")) continue;
-      if (/^\s*\t/.test(rawLine) || /\t/.test(rawLine.slice(0, rawLine.search(/\S/)))) {
+      if (/^\s*\t/.test(rawLine)) {
         return `${fileLabel}: tab indentation is disallowed at line ${li + 2}`;
       }
       const indent = rawLine.length - rawLine.trimStart().length;
@@ -1901,10 +1903,13 @@ async function runSuite() {
       while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
         stack.pop();
       }
-      if (indent > stack[stack.length - 1].indent + 2 && stack.length > 1) {
-        // allow 2+ space nesting; only validate dedent lands on an existing ancestor
+      const parent = stack[stack.length - 1];
+      if (parent.childIndent === null) {
+        parent.childIndent = indent;
+      } else if (indent !== parent.childIndent) {
+        return `${fileLabel}: misaligned indentation (${indent} vs expected ${parent.childIndent}) at line ${li + 2}`;
       }
-      const parentPath = stack[stack.length - 1].path;
+      const parentPath = parent.path;
       if (!seenByPath.has(parentPath)) seenByPath.set(parentPath, new Set());
       const keys = seenByPath.get(parentPath);
       if (keys.has(key)) return `${fileLabel}: duplicate key '${key}' in '${parentPath || "root"}'`;
@@ -1920,7 +1925,7 @@ async function runSuite() {
         if (j >= yamlLines.length || (yamlLines[j].length - yamlLines[j].trimStart().length) <= indent) {
           return `${fileLabel}: empty scalar without nested map for '${fullPath}'`;
         }
-        stack.push({ indent, path: fullPath });
+        stack.push({ indent, childIndent: null, path: fullPath });
         continue;
       } else if (/^[>|][+-]?[1-9]?$/.test(rawVal)) {
         const body = [];
@@ -1930,6 +1935,9 @@ async function runSuite() {
           if (nextLine.trim() === "") {
             j++;
             continue;
+          }
+          if (/^\s*\t/.test(nextLine)) {
+            return `${fileLabel}: tab indentation in block scalar at line ${j + 2}`;
           }
           const nextIndent = nextLine.length - nextLine.trimStart().length;
           if (nextIndent <= indent) break;
@@ -1950,7 +1958,7 @@ async function runSuite() {
       } else {
         const stripped = rawVal.replace(/\s+#.*$/, "").trim();
         if (!stripped) return `${fileLabel}: empty value for '${fullPath}'`;
-        if (/^[[{*&!@`%?|>'"-]|^-\s|^:/.test(stripped)) {
+        if (/^(?:[\[\]{}*&!@`%?|>'"`]|-\s|:)/.test(stripped)) {
           return `${fileLabel}: unquoted YAML indicator in '${fullPath}'`;
         }
         if (stripped.includes(": ") || stripped.endsWith(":")) {
@@ -2011,6 +2019,11 @@ async function runSuite() {
     ["tab-indent", "---\nname: a\ndescription: ok\nmetadata:\n\tx: 1\n---\n", null],
     ["trailing-quote-garbage", '---\nname: a\ndescription: "ok" oops\n---\n', null],
     ["non-string-name", "---\nname: true\ndescription: ok\n---\n", null],
+    ["plus-inf-name", "---\nname: +.inf\ndescription: ok\n---\n", null],
+    ["misaligned-dedent", "---\nname: a\ndescription: ok\nmetadata:\n  x: 1\n y: 2\n---\n", null],
+    ["scalar-then-indent", "---\nname: a\n  extra: 1\ndescription: ok\n---\n", null],
+    ["block-scalar-tab", "---\nname: a\ndescription: >\n\ttabbed\n---\n", null],
+    ["quote-hash-nospace", '---\nname: a\ndescription: "ok"#nospace\n---\n', null],
     ["folder-mismatch", "---\nname: wrong\ndescription: ok\n---\n", "expected"],
   ];
   for (const [label, body, expected] of badFmCases) {

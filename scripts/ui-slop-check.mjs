@@ -960,9 +960,9 @@ function hasTopLevelTailwindImport(maskedCss) {
       if (depth === 0) stmtStart = i + 1;
       continue;
     }
-    if (depth === 0 && (ch === ";" || ch === "\n")) {
+    if (depth === 0 && ch === ";") {
       const stmt = maskedCss.slice(stmtStart, i).trim();
-      if (stmt.startsWith("@import") && TAILWIND_IMPORT_RE.test(stmt)) {
+      if (/^@import\s/i.test(stmt) && TAILWIND_IMPORT_RE.test(stmt)) {
         return true;
       }
       stmtStart = i + 1;
@@ -970,11 +970,35 @@ function hasTopLevelTailwindImport(maskedCss) {
   }
   if (depth === 0 && stmtStart < n) {
     const stmt = maskedCss.slice(stmtStart).trim();
-    if (stmt.startsWith("@import") && TAILWIND_IMPORT_RE.test(stmt)) {
+    if (/^@import\s/i.test(stmt) && TAILWIND_IMPORT_RE.test(stmt)) {
       return true;
     }
   }
   return false;
+}
+
+function stripQuotedStringsForResetCheck(decl) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < decl.length; i++) {
+    const ch = decl[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < decl.length) {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      out += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += " ";
+      continue;
+    }
+    out += ch;
+  }
+  return out;
 }
 
 function isBareBaseSelector(header) {
@@ -1012,7 +1036,7 @@ function checkUnlayeredTailwindResets(maskedCss, addHard) {
     if (ch === ";") {
       const cur = topFrame();
       if (cur && cur.kind === "rule" && !cur.hasResetProp) {
-        const decl = maskedCss.slice(segStart, i);
+        const decl = stripQuotedStringsForResetCheck(maskedCss.slice(segStart, i));
         if (TAILWIND_RESET_PROP_RE.test(decl)) cur.hasResetProp = true;
       }
       segStart = i + 1;
@@ -1065,7 +1089,7 @@ function checkUnlayeredTailwindResets(maskedCss, addHard) {
       const cur = topFrame();
       if (cur) {
         if (cur.kind === "rule" && !cur.hasResetProp) {
-          const tail = maskedCss.slice(segStart, i);
+          const tail = stripQuotedStringsForResetCheck(maskedCss.slice(segStart, i));
           if (TAILWIND_RESET_PROP_RE.test(tail)) cur.hasResetProp = true;
         }
         const popped = stack.pop();
@@ -1119,7 +1143,11 @@ function extractTokensFromFile(rel, rawContent, definedTokens) {
     for (const sb of styleBlocks) {
       extractTokensFromText(sb.text, true, definedTokens);
     }
-    extractTokensFromText(masked, true, definedTokens);
+    const inlineStyleRe = /(?<![-\w])style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+    for (const m of masked.matchAll(inlineStyleRe)) {
+      extractTokensFromText(m[1] ?? m[2] ?? "", true, definedTokens);
+    }
+    extractTokensFromText(masked, false, definedTokens);
     return;
   }
   const isJsx = ext === ".jsx" || ext === ".tsx";
@@ -1158,9 +1186,15 @@ function gitBatchReadBlobs(repoRoot, shaToSize, definedTokens, relsBySha) {
       const header = out.subarray(pos, nl).toString("utf8");
       pos = nl + 1;
       const parts = header.split(" ");
-      if (parts.length < 3 || parts[1] !== "blob") continue;
+      if (parts.length < 3) continue;
       const sha = parts[0];
       const size = Number(parts[2]);
+      if (parts[1] !== "blob") {
+        if (Number.isFinite(size) && size >= 0 && pos + size < out.length) {
+          pos += size + 1;
+        }
+        continue;
+      }
       if (!Number.isFinite(size) || size < 0 || pos + size >= out.length) break;
       const blobBuf = out.subarray(pos, pos + size);
       pos += size;
@@ -1196,6 +1230,7 @@ function collectDefinedTokens(opts, repoRoot, isGitRepo, config, files, indexMap
     extractTokensFromFile(f.rel, f.content, definedTokens);
   }
 
+  const scannedSet = new Set(files.map((f) => f.rel));
   if (opts.mode === "staged" || opts.mode === "diff") {
     const map = opts.mode === "staged" ? indexMap : treeMap;
     const shaToSize = new Map();
@@ -1203,6 +1238,7 @@ function collectDefinedTokens(opts, repoRoot, isGitRepo, config, files, indexMap
     const needSizeSet = new Set();
 
     for (const [rel, meta] of map.entries()) {
+      if (scannedSet.has(rel)) continue;
       if (shouldSkipPath(rel, config.ignorePaths, DEF_EXTS, true)) continue;
       if (meta.mode === "120000" || meta.mode === "160000") continue;
       if (opts.mode === "diff" && meta.type !== "blob") continue;
@@ -1251,7 +1287,6 @@ function collectDefinedTokens(opts, repoRoot, isGitRepo, config, files, indexMap
 
   // "default" or "full-tree": read DEF_EXTS files from disk silently
   const realRepo = fs.realpathSync(repoRoot);
-  const scannedSet = new Set(files.map((f) => f.rel));
   let defRels;
   if (isGitRepo) {
     const lsRaw = runGit(repoRoot, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
